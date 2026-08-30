@@ -1,0 +1,14 @@
+# Exclude development files from Docker build context
+# Reduces build time and image size
+
+node_modules
+npm-debug.log
+.env.local
+.env.*.local
+dist
+.git
+.gitignore
+README.md
+.vscode
+.idea
+*.log

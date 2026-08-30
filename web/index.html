@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/png" href="/cryptocurrency.png" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Options Dashboard</title>
+  
+  <!-- Disable prefetch to prevent loading plotly on homepage -->
+  <meta http-equiv="x-dns-prefetch-control" content="off" />
+
+  <!-- Preconnect to improve performance -->
+
+  <!-- Critical: Inline loading styles -->
+  <style>
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #101010;
+    }
+    .loading-shell {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: #ff8c00;
+    }
+    .loading-content {
+      text-align: center;
+      max-width: 400px;
+      padding: 20px;
+    }
+    .loading-title {
+      font-size: 1.5rem;
+      margin-bottom: 20px;
+      font-weight: 500;
+    }
+    .progress-bar {
+      width: 240px;
+      height: 4px;
+      background: #2a2a2a;
+      border-radius: 2px;
+      margin: 20px auto;
+      overflow: hidden;
+    }
+    .progress-bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #ff8c00, #ffa500);
+      animation: pulse 2s ease-in-out infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { width: 0%; margin-left: 0%; }
+      50% { width: 100%; margin-left: 0%; }
+    }
+    .refresh-btn {
+      margin-top: 20px;
+      padding: 10px 24px;
+      background: #ff8c00;
+      color: #101010;
+      border: none;
+      border-radius: 6px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .refresh-btn:hover {
+      background: #ffa500;
+    }
+    .loading-disclaimer {
+      margin-top: 40px;
+      font-size: 0.85rem;
+      color: #888;
+    }
+  </style>
+</head>
+
+<body>
+  <div id="root"></div>
+
+  <!-- WebSocket pre-connect with proper state management -->
+  <script>
+    (function() {
+      const wsUrl = '__VITE_WS_URL__';
+      
+      // State machine to prevent race conditions
+      window.__WS_PRECONNECT_STATE__ = {
+        socket: null,
+        isReady: false,
+        isClaimed: false,
+        error: null
+      };
+      
+      try {
+        const ws = new WebSocket(wsUrl);
+        window.__WS_PRECONNECT_STATE__.socket = ws;
+        
+        const connectTimeout = setTimeout(() => {
+          if (!window.__WS_PRECONNECT_STATE__.isClaimed && ws.readyState === WebSocket.CONNECTING) {
+            console.log('[PreConnect] Timeout, closing');
+            ws.close();
+            window.__WS_PRECONNECT_STATE__.socket = null;
+            window.__WS_PRECONNECT_STATE__.error = 'timeout';
+          }
+        }, 5000);
+        
+        ws.onopen = () => {
+          clearTimeout(connectTimeout);
+          if (!window.__WS_PRECONNECT_STATE__.isClaimed) {
+            console.log('[PreConnect] Connected and ready');
+            window.__WS_PRECONNECT_STATE__.isReady = true;
+          }
+        };
+        
+        ws.onerror = (e) => {
+          clearTimeout(connectTimeout);
+          console.log('[PreConnect] Error:', e);
+          window.__WS_PRECONNECT_STATE__.error = 'connection_failed';
+          window.__WS_PRECONNECT_STATE__.socket = null;
+        };
+        
+        ws.onclose = () => {
+          clearTimeout(connectTimeout);
+          if (!window.__WS_PRECONNECT_STATE__.isClaimed) {
+            console.log('[PreConnect] Closed before claim');
+            window.__WS_PRECONNECT_STATE__.socket = null;
+          }
+        };
+      } catch (e) {
+        console.log('[PreConnect] Exception:', e);
+        window.__WS_PRECONNECT_STATE__.error = 'exception';
+        window.__WS_PRECONNECT_STATE__.socket = null;
+      }
+    })();
+  </script>
+
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+
+</html>

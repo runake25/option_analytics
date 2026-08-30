@@ -1,0 +1,89 @@
+version: '3.8'
+
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    networks:
+      - app-network
+
+  timescaledb:
+    image: timescale/timescaledb:latest-pg16
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_DB=crypto_options_db
+    volumes:
+      - timescaledb-data:/var/lib/postgresql/data
+      - ./scripts:/docker-entrypoint-initdb.d  # Auto-run SQL scripts on first startup
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d crypto_options_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - app-network
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    ports:
+      - "8080:8080"
+    volumes:
+      # Mount source code for live reload
+      - ./cmd:/app/cmd
+      - ./internal:/app/internal
+      - ./go.mod:/app/go.mod
+      - ./go.sum:/app/go.sum
+    environment:
+      - RISK_FREE_RATE=0.0
+      - REDIS_URL=redis:6379
+      - TIMESCALEDB_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@timescaledb:5432/${POSTGRES_DB:-crypto_options_db}?sslmode=disable
+      - CURRENCIES=BTC,ETH
+      - EXPIRY_MONTHS=6
+      - MAX_STRIKE_DISTANCE=0.4
+      - WORKER_COUNT=30  # WebSocket message processing workers (default: 30, max: 100)
+    depends_on:
+      redis:
+        condition: service_healthy
+      timescaledb:
+        condition: service_healthy
+    # air is already installed in the image (see Dockerfile.dev), so just run it.
+    # Do NOT `go install air@latest` here: newer air releases require a Go
+    # version above the one in the base image and the container has
+    # GOTOOLCHAIN=local, so it fails to start.
+    command: ["air", "-c", ".air.toml"]
+    networks:
+      - app-network
+
+  frontend:
+    image: node:20-alpine
+    working_dir: /app
+    ports:
+      - "5173:5173"
+    volumes:
+      # Mount entire web directory for hot reload
+      - ./web:/app
+    environment:
+      - VITE_API_URL=http://localhost:8080
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+    networks:
+      - app-network
+
+networks:
+  app-network:
+    driver: bridge
+
+volumes:
+  timescaledb-data:
+  grafana-data:

@@ -1,0 +1,71 @@
+:root {
+  --bloomberg-bg: #171b26;
+  --bloomberg-border: #23282c;
+  --bloomberg-hover-bg: #232f3e;
+  --bloomberg-btn-accent: #1253a4;
+  --bloomberg-btn-active-bg: #101926;
+  --bloomberg-btn-active-border: #0994e2;
+  --bloomberg-btn-active-text: #32aafc;
+  --bloomberg-btn-muted: #b2bbc9;
+  --bloomberg-btn-text: #e1e4ea;
+}
+
+.data-mode-toggle {
+  display: flex;
+  gap: 0.5rem;
+  background: var(--bloomberg-bg);
+  padding: 0.25rem;
+  border-radius: 8px;
+  border: 1.5px solid var(--bloomberg-border);
+}
+
+.mode-button {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 1.08rem;
+  background: var(--bloomberg-bg);
+  border: none;
+  border-radius: 6px;
+  color: var(--bloomberg-btn-muted);
+  font-size: 0.96rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.18s, color 0.13s, box-shadow 0.14s, transform 0.10s;
+  box-shadow: none;
+}
+
+.mode-button:hover,
+.mode-button:focus-visible {
+  background: var(--bloomberg-hover-bg);
+  color: var(--bloomberg-btn-text);
+  box-shadow: 0 2px 8px 0 rgba(18,83,164,0.10);
+  outline: none;
+  transform: translateY(-2px) scale(1.04);
+}
+
+.mode-button.active {
+  background: var(--bloomberg-btn-active-bg);
+  color: var(--bloomberg-btn-active-text);
+  border: 1.5px solid var(--bloomberg-btn-active-border);
+  box-shadow: 0 2px 16px 0 rgba(9,148,226,0.09);
+  z-index: 2;
+}
+
+.mode-button.active:hover,
+.mode-button.active:focus-visible {
+  background: var(--bloomberg-btn-active-border);
+  color: #fff;
+  box-shadow: 0 4px 20px 0 rgba(18,83,164,0.13);
+  border-color: var(--bloomberg-btn-active-border);
+  transform: translateY(-2px) scale(1.06);
+  z-index: 3;
+}
+
+.mode-icon {
+  font-size: 1.1rem;
+  display: flex;
+  align-items: center;
+  /* Optional subtle icon color */
+  color: var(--bloomberg-btn-accent);
+}

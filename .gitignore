@@ -1,0 +1,58 @@
+# Binaries and build output
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+bin/
+*.test
+*.out
+server
+/bates_mock/playground
+
+# Go workspace
+go.work
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.kiro/
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Logs
+logs/
+*.log
+
+# Environment variables — never commit credentials
+.env
+.env.*
+!.env.example
+
+# Dependencies
+vendor/
+node_modules/
+
+# Frontend build output
+web/dist/
+web/dist-ssr/
+web/*.local
+
+# Scratch / history (not part of the build)
+/docs
+/testdata
+
+# Root-level notes — only README/LICENSE are public
+/*.md
+!/README.md
+!/LICENSE

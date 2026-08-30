@@ -1,0 +1,24 @@
+# Development Dockerfile with hot reload
+FROM golang:1.25-alpine
+
+WORKDIR /app
+
+# Install air for hot reload
+# Pinned: air >= v1.67.2 requires Go >= 1.26, which this base image does not
+# provide (and GOTOOLCHAIN=local prevents auto-upgrading the toolchain).
+# Bump this together with the golang base image above.
+RUN go install github.com/air-verse/air@v1.67.0
+
+
+# Copy go mod files
+COPY go.mod go.sum ./
+RUN go mod download
+
+# Source code will be mounted as volume
+COPY . .
+
+# Expose port
+EXPOSE 8080
+
+# Air will watch for changes and rebuild
+CMD ["air", "-c", ".air.toml"]

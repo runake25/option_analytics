@@ -1,0 +1,7 @@
+bin/
+.git/
+.kiro/
+testdata/
+*.md
+test_e2e.sh
+.gitignore
