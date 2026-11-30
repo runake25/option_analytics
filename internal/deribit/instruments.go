@@ -240,6 +240,11 @@ type BookSummary struct {
 	LastPrice       float64 `json:"last_price"`
 	Volume          float64 `json:"volume"` // 24h volume in contracts
 	UnderlyingPrice float64 `json:"underlying_price"`
+	// UnderlyingIndex is the future (or synthetic) the option is priced off.
+	UnderlyingIndex string `json:"underlying_index"`
+	// EstimatedDeliveryPrice is the spot index at the time of the snapshot.
+	EstimatedDeliveryPrice float64 `json:"estimated_delivery_price"`
+	CreationTimestamp      int64   `json:"creation_timestamp"`
 }
 
 // GetBookSummaryResponse represents the book summary API response
