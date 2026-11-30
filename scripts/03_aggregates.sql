@@ -29,7 +29,7 @@ GROUP BY bucket, instrument_name
 WITH NO DATA;
 
 -- Retention policy: Keep 4 hours
-SELECT add_retention_policy('option_1min', INTERVAL '4 hours', if_not_exists => TRUE);
+SELECT add_retention_policy('option_1min', INTERVAL '4 hours', schedule_interval => INTERVAL '1 hour', if_not_exists => TRUE);
 
 -- Refresh policy: Every 1 minute (after 15 min delay)
 SELECT add_continuous_aggregate_policy('option_1min',
@@ -68,9 +68,11 @@ WITH NO DATA;
 -- Retention policy: Keep 3 days
 SELECT add_retention_policy('option_15min', INTERVAL '3 days', if_not_exists => TRUE);
 
--- Refresh policy: Every 15 minutes (after 4 hour delay)
+-- Refresh policy: every 15 minutes over the last 3 hours. The window must stay inside the raw
+-- retention (option_ticks keeps 4 hours): refreshing a bucket whose raw rows were already dropped
+-- recomputes it from nothing and deletes it.
 SELECT add_continuous_aggregate_policy('option_15min',
-    start_offset => INTERVAL '4 hours',
+    start_offset => INTERVAL '3 hours',
     end_offset => INTERVAL '0 minutes',
     schedule_interval => INTERVAL '15 minutes',
     if_not_exists => TRUE
@@ -105,9 +107,11 @@ WITH NO DATA;
 -- Retention policy: Keep 10 days
 SELECT add_retention_policy('option_1hour', INTERVAL '10 days', if_not_exists => TRUE);
 
--- Refresh policy: Every 1 hour (after 24 hour delay)
+-- Refresh policy: every hour over the last 3 hours, inside the 4-hour raw retention (see option_15min).
+-- A 24-hour window here re-refreshed buckets whose raw ticks were gone and deleted them, so the
+-- "10-day" hourly history only ever held about the last 4-5 hours.
 SELECT add_continuous_aggregate_policy('option_1hour',
-    start_offset => INTERVAL '24 hours',
+    start_offset => INTERVAL '3 hours',
     end_offset => INTERVAL '0 minutes',
     schedule_interval => INTERVAL '1 hour',
     if_not_exists => TRUE

@@ -13,7 +13,7 @@ var AllowedBucketIntervals = map[string]string{
 	"15m": "30 seconds",
 	"1h":  "1 minute",
 	"4h":  "5 minutes",
-	"24h": "10 minutes",
+	"24h": "15 minutes", // must match historySources (option_15min)
 	"7d":  "1 hour",
 }
 

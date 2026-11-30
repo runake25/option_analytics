@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"log"
 	"net/http"
 	"runtime"
 	"strconv"
@@ -16,45 +15,22 @@ import (
 	"crypto-options-analytics/internal/types"
 )
 
-// GetIndexPricesHandler returns the current BTC and ETH index prices from Redis
-// OPTIMIZATION #6: Fetch only 1 option per underlying instead of all (10x faster: 500μs → 50μs)
-func GetIndexPricesHandler(optionCache OptionCacheReader) http.HandlerFunc {
+// IndexSource provides spot index prices keyed by currency.
+type IndexSource interface {
+	IndexPrices() map[string]float64
+}
+
+// GetIndexPricesHandler returns the live BTC and ETH spot index prices.
+func GetIndexPricesHandler(src IndexSource) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-
-		// OPTIMIZATION: Fetch just one option per underlying to get spot price
-		// Old: Fetched 1000+ options, used only first one
-		// New: Fetch 1 option (call or put doesn't matter, both have same underlying_price)
-		btcOpts, err := optionCache.GetOptions(ctx, "BTC", "call")
-		if err != nil {
-			http.Error(w, `{"error":"Redis unavailable"}`, http.StatusServiceUnavailable)
-			return
-		}
-		ethOpts, err := optionCache.GetOptions(ctx, "ETH", "call")
-		if err != nil {
-			http.Error(w, `{"error":"Redis unavailable"}`, http.StatusServiceUnavailable)
-			return
-		}
-
-		var btcPrice, ethPrice float64
-		if len(btcOpts) > 0 {
-			btcPrice = btcOpts[0].UnderlyingPrice
-		}
-		if len(ethOpts) > 0 {
-			ethPrice = ethOpts[0].UnderlyingPrice
-		}
-
 		w.Header().Set("Content-Type", "application/json")
-		if err := sonic.ConfigDefault.NewEncoder(w).Encode(map[string]float64{
-			"BTC": btcPrice,
-			"ETH": ethPrice,
-		}); err != nil {
+		if err := sonic.ConfigDefault.NewEncoder(w).Encode(src.IndexPrices()); err != nil {
 			http.Error(w, `{"error":"Failed to encode response"}`, http.StatusInternalServerError)
 		}
 	}
 }
 
-// OptionCacheReader interface for reading from Redis cache
+// OptionCacheReader reads the live option chain
 type OptionCacheReader interface {
 	GetOptions(ctx context.Context, underlying string, optionType string) ([]*types.OptionState, error)
 }
@@ -96,10 +72,9 @@ func GetOptionsHandler(optionCache OptionCacheReader) http.HandlerFunc {
 		underlying := r.URL.Query().Get("underlying")
 		optionType := r.URL.Query().Get("option_type")
 
-		// Read from Redis (single source of truth)
 		options, err := optionCache.GetOptions(ctx, underlying, optionType)
 		if err != nil {
-			http.Error(w, `{"error":"Redis unavailable"}`, http.StatusServiceUnavailable)
+			http.Error(w, `{"error":"live data unavailable"}`, http.StatusServiceUnavailable)
 			return
 		}
 
@@ -108,7 +83,7 @@ func GetOptionsHandler(optionCache OptionCacheReader) http.HandlerFunc {
 			return
 		}
 
-		w.Header().Set("X-Data-Source", "redis")
+		w.Header().Set("X-Data-Source", "memory")
 		w.Header().Set("Content-Type", "application/json")
 		if err := sonic.ConfigDefault.NewEncoder(w).Encode(options); err != nil {
 			http.Error(w, `{"error":"Failed to encode response"}`, http.StatusInternalServerError)
@@ -139,7 +114,7 @@ type ComprehensiveMetricsResponse struct {
 	Latency           metrics.LatencyMetrics       `json:"latency"`
 	WorkerPool        metrics.WorkerPoolMetrics    `json:"worker_pool"`
 	DataFreshness     metrics.DataFreshnessMetrics `json:"data_freshness"`
-	RedisTimeSeries   []metrics.RedisMetricsPoint  `json:"redis_time_series,omitempty"`
+	Pipeline          map[string]any               `json:"pipeline,omitempty"` // feed, publisher, clients
 	GoroutineCount    int                          `json:"goroutine_count"`
 	PersistenceWorker map[string]uint64            `json:"persistence_worker,omitempty"`
 	ServerStartTime   int64                        `json:"server_start_time"` // Unix timestamp in seconds
@@ -159,7 +134,7 @@ type WebSocketClient interface {
 
 // GetMetricsHandler returns comprehensive performance metrics
 // OPTIMIZATION #8: Removed unused optStore parameter (dead code)
-func GetMetricsHandler(runtimeMonitor *metrics.RuntimeMonitor, latencyTracker *metrics.LatencyTracker, timeSeriesStorage *metrics.TimeSeriesStorage, persistenceWorker PersistenceWorkerMetrics, wsClient WebSocketClient, serverStartTime time.Time) http.HandlerFunc {
+func GetMetricsHandler(runtimeMonitor *metrics.RuntimeMonitor, latencyTracker *metrics.LatencyTracker, pipeline func() map[string]any, persistenceWorker PersistenceWorkerMetrics, wsClient WebSocketClient, serverStartTime time.Time) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Get Go runtime metrics
 		runtimeMetrics := runtimeMonitor.GetMetrics()
@@ -190,19 +165,9 @@ func GetMetricsHandler(runtimeMonitor *metrics.RuntimeMonitor, latencyTracker *m
 			freshnessMetrics = wsClient.GetFreshnessTracker().GetMetrics()
 		}
 
-		// Get time-series data (last 60 seconds)
-		// Use background context with timeout instead of request context to avoid cancellation
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-
-		var redisTimeSeries []metrics.RedisMetricsPoint
-		if timeSeriesStorage != nil {
-			var err error
-			redisTimeSeries, err = timeSeriesStorage.GetRedisMetricsTimeSeries(ctx, 60*time.Second)
-			if err != nil {
-				// Log but don't fail - time series is optional
-				log.Printf("[WARN] Failed to get Redis time series: %v", err)
-			}
+		var pipelineMetrics map[string]any
+		if pipeline != nil {
+			pipelineMetrics = pipeline()
 		}
 
 		// Build comprehensive response
@@ -211,7 +176,7 @@ func GetMetricsHandler(runtimeMonitor *metrics.RuntimeMonitor, latencyTracker *m
 			Latency:           latencyMetrics,
 			WorkerPool:        workerPoolMetrics,
 			DataFreshness:     freshnessMetrics,
-			RedisTimeSeries:   redisTimeSeries,
+			Pipeline:          pipelineMetrics,
 			GoroutineCount:    runtime.NumGoroutine(),
 			PersistenceWorker: persistenceMetrics,
 			ServerStartTime:   serverStartTime.Unix(),

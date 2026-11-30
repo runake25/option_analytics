@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"crypto-options-analytics/internal/cache"
+	"crypto-options-analytics/internal/types"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -31,10 +31,14 @@ type TickData struct {
 	VolumeUSD       float64
 }
 
-// PersistenceWorker reads from Redis every 30 seconds and writes snapshots to TimescaleDB
-// This prevents storage explosion by writing 6.6 rows/sec instead of 200 rows/sec
+// OptionSource is the live option chain (the in-memory state store).
+type OptionSource interface {
+	GetOptions(ctx context.Context, underlying, optionType string) ([]*types.OptionState, error)
+}
+
+// PersistenceWorker snapshots the live chain into TimescaleDB on a fixed interval.
 type PersistenceWorker struct {
-	optionCache *cache.OptionCache
+	optionCache OptionSource
 	db          *TimescaleDB
 	interval    time.Duration
 	ctx         context.Context
@@ -47,7 +51,7 @@ type PersistenceWorker struct {
 }
 
 // NewPersistenceWorker creates a new persistence worker
-func NewPersistenceWorker(optionCache *cache.OptionCache, db *TimescaleDB, interval time.Duration) *PersistenceWorker {
+func NewPersistenceWorker(optionCache OptionSource, db *TimescaleDB, interval time.Duration) *PersistenceWorker {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	return &PersistenceWorker{
@@ -94,16 +98,15 @@ func (w *PersistenceWorker) run() {
 	}
 }
 
-// persistSnapshot reads all options from Redis and writes to TimescaleDB
+// persistSnapshot copies the live chain into TimescaleDB
 func (w *PersistenceWorker) persistSnapshot() error {
 	// ✅ FIX: Use worker context for proper cancellation propagation
 	ctx, cancel := context.WithTimeout(w.ctx, 10*time.Second)
 	defer cancel()
 
-	// 1. Get all options from Redis (both BTC and ETH)
-	options, err := w.optionCache.GetOptions(ctx, "", "") // Empty filters = get all
+	options, err := w.optionCache.GetOptions(ctx, "", "")
 	if err != nil {
-		return fmt.Errorf("failed to read from Redis: %w", err)
+		return fmt.Errorf("failed to read live options: %w", err)
 	}
 
 	if len(options) == 0 {

@@ -12,7 +12,8 @@
 SELECT add_compression_policy('option_ticks', INTERVAL '1 hour', if_not_exists => TRUE);
 
 -- Retention policy: Keep last 4 hours of raw data
-SELECT add_retention_policy('option_ticks', INTERVAL '4 hours', if_not_exists => TRUE);
+-- Hourly schedule: the default (1 day) lets a 4-hour window grow to ~28 hours.
+SELECT add_retention_policy('option_ticks', INTERVAL '4 hours', schedule_interval => INTERVAL '1 hour', if_not_exists => TRUE);
 
 \echo '✓ option_ticks policies configured (4h retention, 1h compression)'
 

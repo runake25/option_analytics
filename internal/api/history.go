@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto-options-analytics/internal/compute"
 	"crypto-options-analytics/internal/parser"
-	"encoding/json"
 	"fmt"
 	"log"
 	"math"
@@ -44,6 +43,67 @@ type RedisGetter interface {
 	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
 }
 
+type historySource struct {
+	relation string
+	timeCol  string
+	bucket   string        // SQL interval passed to time_bucket
+	step     time.Duration // the same bucket as a Duration, used for cache alignment and TTL
+}
+
+const (
+	historyMinCacheTTL = 10 * time.Second
+	historyMaxCacheTTL = 5 * time.Minute
+)
+
+// alignHistoryWindow floors start and end to the source's bucket size (on unix
+// seconds, so it is independent of the time zone the client used). Requests that
+// fall in the same bucket share one window, and a new bucket yields a new one.
+func alignHistoryWindow(step time.Duration, start, end time.Time) (time.Time, time.Time) {
+	return floorToStep(start, step), floorToStep(end, step)
+}
+
+func floorToStep(t time.Time, step time.Duration) time.Time {
+	secs := int64(step / time.Second)
+	if secs <= 0 {
+		return t.Truncate(time.Second)
+	}
+	u := t.Unix()
+	r := u % secs
+	if r < 0 {
+		r += secs
+	}
+	return time.Unix(u-r, 0).UTC()
+}
+
+// historyCacheKey identifies a response by instrument, timeframe and the
+// bucket-aligned window (not the calendar day), so a cached body always
+// describes the window that was asked for, to within one bucket.
+func historyCacheKey(instrument, timeframe string, alignedStart, alignedEnd time.Time) string {
+	return fmt.Sprintf("hist:%s:%s:%d:%d", instrument, timeframe, alignedStart.Unix(), alignedEnd.Unix())
+}
+
+// historyCacheTTL keeps a cached response for about one bucket, so short
+// timeframes stay near-live while long ones are cached cheaply.
+func historyCacheTTL(step time.Duration) time.Duration {
+	switch {
+	case step < historyMinCacheTTL:
+		return historyMinCacheTTL
+	case step > historyMaxCacheTTL:
+		return historyMaxCacheTTL
+	}
+	return step
+}
+
+// historySources maps each whitelisted timeframe to a relation whose retention covers it.
+// option_ticks keeps 4h, option_1min 4h, option_15min 3d, option_1hour 10d.
+var historySources = map[string]historySource{
+	"15m": {"option_ticks", "time", "30 seconds", 30 * time.Second},
+	"1h":  {"option_ticks", "time", "1 minute", time.Minute},
+	"4h":  {"option_1min", "bucket", "5 minutes", 5 * time.Minute},
+	"24h": {"option_15min", "bucket", "15 minutes", 15 * time.Minute},
+	"7d":  {"option_1hour", "bucket", "1 hour", time.Hour},
+}
+
 // GetHistoricalDataHandler returns historical data for a specific instrument
 // OPTIMIZATION: Added Redis caching for 10x faster repeated queries
 func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.HandlerFunc {
@@ -74,11 +134,12 @@ func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.Ha
 		}
 
 		// Map timeframe to bucket interval (whitelist for SQL safety)
-		bucketInterval, ok := AllowedBucketIntervals[timeframe]
+		src, ok := historySources[timeframe]
 		if !ok {
 			WriteValidationError(w, fmt.Errorf("invalid timeframe: must be one of 15m, 1h, 4h, 24h, 7d"))
 			return
 		}
+		bucketInterval := src.bucket
 
 		// Validate and parse time range
 		start, end, err := ValidateTimeRange(startTime, endTime)
@@ -87,14 +148,16 @@ func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.Ha
 			return
 		}
 
-		// OPTIMIZATION #1: Check Redis cache first (90% hit rate expected)
-		// Cache key format: hist:{instrument}:{timeframe}:{start_date}:{end_date}
-		cacheKey := fmt.Sprintf("hist:%s:%s:%s:%s",
-			instrumentName,
-			timeframe,
-			start.Format("2006-01-02"),
-			end.Format("2006-01-02"),
-		)
+		// Align the window to the timeframe's bucket. The cache key, the query's
+		// start and the reported start_time/end_time all use this aligned window, so
+		// a cached body never describes a different window than the one requested.
+		// The query's end stays exact so the in-progress bucket is still returned.
+		alignedStart, alignedEnd := alignHistoryWindow(src.step, start, end)
+		start = alignedStart
+
+		// OPTIMIZATION #1: Check Redis cache first
+		// Cache key format: hist:{instrument}:{timeframe}:{start_unix}:{end_unix}
+		cacheKey := historyCacheKey(instrumentName, timeframe, alignedStart, alignedEnd)
 
 		// Try cache hit
 		if redisClient != nil {
@@ -113,12 +176,10 @@ func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.Ha
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 
-		// NEW: Query option_ticks (no computed fields)
-		// Computed fields (theoretical_price, price_deviation) are Redis-only
-		query := `
+		query := fmt.Sprintf(`
 			WITH bucketed_data AS (
 				SELECT 
-					time_bucket($4::interval, time) AS time,
+					time_bucket($4::interval, %[2]s) AS time,
 					AVG(mark_price * underlying_price) AS mark_price,
 					AVG(underlying_price) AS underlying_price,
 					AVG(mark_iv) AS mark_iv,
@@ -128,11 +189,11 @@ func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.Ha
 					AVG(theta) AS theta,
 					AVG(open_interest) AS open_interest,
 					AVG(volume_usd) AS volume_usd
-				FROM option_ticks
+				FROM %[1]s
 				WHERE instrument_name = $1
-					AND time >= $2
-					AND time < $3
-				GROUP BY time_bucket($4::interval, time)
+					AND %[2]s >= $2
+					AND %[2]s < $3
+				GROUP BY time_bucket($4::interval, %[2]s)
 			),
 			stats AS (
 				SELECT
@@ -180,7 +241,7 @@ func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.Ha
 			FROM bucketed_data b
 			CROSS JOIN stats s
 			ORDER BY b.time ASC
-		`
+		`, src.relation, src.timeCol)
 
 		rows, err := db.Query(ctx, query, instrumentName, start, end, bucketInterval)
 		if err != nil {
@@ -283,7 +344,7 @@ func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.Ha
 				if T > 0 {
 					S := point.UnderlyingPrice
 					K := parsed.Strike
-					r := 0.03
+					r := 0.0 // Deribit prices off the forward with no discounting
 					sigma := point.MarkIV / 100.0
 
 					// Manual Black-Scholes calculation with historical time
@@ -417,21 +478,20 @@ func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.Ha
 		// Use safe JSON encoding (buffer before sending headers)
 		response := map[string]any{
 			"instrument_name": instrumentName,
-			"start_time":      start,
-			"end_time":        end,
+			"start_time":      alignedStart,
+			"end_time":        alignedEnd,
 			"count":           len(data),
 			"data":            data,
 		}
 
-		// OPTIMIZATION #1: Cache the response for 5 minutes
-		// This reduces database load by 90% for common queries
+		// OPTIMIZATION #1: Cache the response for about one bucket (10s..5min)
 		if redisClient != nil {
 			if jsonData, err := sonic.Marshal(response); err == nil {
 				// Use background context with timeout to ensure cache write completes
 				// even if request context is cancelled, but don't block indefinitely
 				cacheCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 				defer cancel()
-				if err := redisClient.Set(cacheCtx, cacheKey, jsonData, 5*time.Minute); err != nil {
+				if err := redisClient.Set(cacheCtx, cacheKey, jsonData, historyCacheTTL(src.step)); err != nil {
 					log.Printf("Failed to cache response for key %s: %v", cacheKey, err)
 				}
 			}
@@ -441,247 +501,5 @@ func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.Ha
 		w.Header().Set("X-Cache-Key", cacheKey)
 
 		WriteJSONResponse(w, http.StatusOK, response)
-	}
-}
-
-// GetHistoricalIVHandler returns historical IV data for an underlying
-func GetHistoricalIVHandler(db *pgxpool.Pool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		vars := mux.Vars(r)
-		underlying := vars["underlying"]
-
-		if underlying == "" {
-			http.Error(w, `{"error":"underlying required"}`, http.StatusBadRequest)
-			return
-		}
-
-		// Parse query parameters
-		startTime := r.URL.Query().Get("start_time")
-		endTime := r.URL.Query().Get("end_time")
-		optionType := r.URL.Query().Get("option_type") // "call" or "put"
-
-		// Default to last 7 days
-		if startTime == "" {
-			startTime = time.Now().Add(-7 * 24 * time.Hour).Format(time.RFC3339)
-		}
-		if endTime == "" {
-			endTime = time.Now().Format(time.RFC3339)
-		}
-
-		// Validate option_type if provided
-		if optionType != "" && optionType != "call" && optionType != "put" {
-			http.Error(w, `{"error":"option_type must be either 'call' or 'put'"}`, http.StatusBadRequest)
-			return
-		}
-
-		start, err := time.Parse(time.RFC3339, startTime)
-		if err != nil {
-			http.Error(w, `{"error":"invalid start_time format, use RFC3339"}`, http.StatusBadRequest)
-			return
-		}
-
-		end, err := time.Parse(time.RFC3339, endTime)
-		if err != nil {
-			http.Error(w, `{"error":"invalid end_time format, use RFC3339"}`, http.StatusBadRequest)
-			return
-		}
-
-		// Validate time range
-		if !start.Before(end) {
-			http.Error(w, `{"error":"start_time must be before end_time"}`, http.StatusBadRequest)
-			return
-		}
-
-		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-		defer cancel()
-
-		// Use separate prepared queries for better SQL plan caching
-		var query string
-		var args []any
-
-		if optionType != "" {
-			// Query with option_type filter
-			query = `
-				SELECT 
-					time_bucket('1 hour', time) as bucket,
-					strike,
-					AVG(mark_iv) as avg_iv,
-					COUNT(*) as sample_count
-				FROM market_ticks
-				WHERE underlying = $1
-				  AND time >= $2
-				  AND time <= $3
-				  AND option_type = $4
-				GROUP BY bucket, strike
-				ORDER BY bucket DESC, strike
-				LIMIT 2500
-			`
-			args = []any{underlying, start, end, optionType}
-		} else {
-			// Query without option_type filter
-			query = `
-				SELECT 
-					time_bucket('1 hour', time) as bucket,
-					strike,
-					AVG(mark_iv) as avg_iv,
-					COUNT(*) as sample_count
-				FROM market_ticks
-				WHERE underlying = $1
-				  AND time >= $2
-				  AND time <= $3
-				GROUP BY bucket, strike
-				ORDER BY bucket DESC, strike
-				LIMIT 2500
-			`
-			args = []any{underlying, start, end}
-		}
-
-		rows, err := db.Query(ctx, query, args...)
-		if err != nil {
-			http.Error(w, `{"error":"database query failed"}`, http.StatusInternalServerError)
-			return
-		}
-		defer rows.Close()
-
-		type IVPoint struct {
-			Time        time.Time `json:"time"`
-			Strike      float64   `json:"strike"`
-			AvgIV       float64   `json:"avg_iv"`
-			SampleCount int       `json:"sample_count"`
-		}
-
-		var data []IVPoint
-		for rows.Next() {
-			var point IVPoint
-			if err := rows.Scan(&point.Time, &point.Strike, &point.AvgIV, &point.SampleCount); err != nil {
-				http.Error(w, `{"error":"failed to scan IV data"}`, http.StatusInternalServerError)
-				return
-			}
-			data = append(data, point)
-		}
-
-		// Check for errors after iteration
-		if err := rows.Err(); err != nil {
-			http.Error(w, `{"error":"error iterating IV rows"}`, http.StatusInternalServerError)
-			return
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(map[string]any{
-			"underlying":  underlying,
-			"option_type": optionType,
-			"start_time":  start,
-			"end_time":    end,
-			"count":       len(data),
-			"data":        data,
-		}); err != nil {
-			http.Error(w, `{"error":"failed to encode IV response"}`, http.StatusInternalServerError)
-			return
-		}
-	}
-}
-
-// GetHistoricalVolumeHandler returns historical volume data
-func GetHistoricalVolumeHandler(db *pgxpool.Pool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		vars := mux.Vars(r)
-		underlying := vars["underlying"]
-
-		if underlying == "" {
-			http.Error(w, `{"error":"underlying required"}`, http.StatusBadRequest)
-			return
-		}
-
-		// Parse query parameters
-		startTime := r.URL.Query().Get("start_time")
-		endTime := r.URL.Query().Get("end_time")
-
-		// Default to last 7 days
-		if startTime == "" {
-			startTime = time.Now().Add(-7 * 24 * time.Hour).Format(time.RFC3339)
-		}
-		if endTime == "" {
-			endTime = time.Now().Format(time.RFC3339)
-		}
-
-		start, err := time.Parse(time.RFC3339, startTime)
-		if err != nil {
-			http.Error(w, `{"error":"invalid start_time format, use RFC3339"}`, http.StatusBadRequest)
-			return
-		}
-
-		end, err := time.Parse(time.RFC3339, endTime)
-		if err != nil {
-			http.Error(w, `{"error":"invalid end_time format, use RFC3339"}`, http.StatusBadRequest)
-			return
-		}
-
-		// Validate time range
-		if !start.Before(end) {
-			http.Error(w, `{"error":"start_time must be before end_time"}`, http.StatusBadRequest)
-			return
-		}
-
-		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-		defer cancel()
-
-		query := `
-			SELECT 
-				time_bucket('1 hour', time) as bucket,
-				strike,
-				option_type,
-				AVG(volume_24h) as avg_volume,
-				AVG(open_interest) as avg_oi
-			FROM market_ticks
-			WHERE underlying = $1
-			  AND time >= $2
-			  AND time <= $3
-			GROUP BY bucket, strike, option_type
-			ORDER BY bucket DESC, strike
-			LIMIT 2500
-		`
-
-		rows, err := db.Query(ctx, query, underlying, start, end)
-		if err != nil {
-			http.Error(w, `{"error":"database query failed"}`, http.StatusInternalServerError)
-			return
-		}
-		defer rows.Close()
-
-		type VolumePoint struct {
-			Time       time.Time `json:"time"`
-			Strike     float64   `json:"strike"`
-			OptionType string    `json:"option_type"`
-			AvgVolume  float64   `json:"avg_volume"`
-			AvgOI      float64   `json:"avg_open_interest"`
-		}
-
-		var data []VolumePoint
-		for rows.Next() {
-			var point VolumePoint
-			if err := rows.Scan(&point.Time, &point.Strike, &point.OptionType, &point.AvgVolume, &point.AvgOI); err != nil {
-				http.Error(w, `{"error":"failed to scan volume data"}`, http.StatusInternalServerError)
-				return
-			}
-			data = append(data, point)
-		}
-
-		// Check for errors after iteration
-		if err := rows.Err(); err != nil {
-			http.Error(w, `{"error":"error iterating volume rows"}`, http.StatusInternalServerError)
-			return
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(map[string]any{
-			"underlying": underlying,
-			"start_time": start,
-			"end_time":   end,
-			"count":      len(data),
-			"data":       data,
-		}); err != nil {
-			http.Error(w, `{"error":"failed to encode volume response"}`, http.StatusInternalServerError)
-			return
-		}
 	}
 }

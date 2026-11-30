@@ -8,10 +8,9 @@ Clean, consolidated SQL scripts for TimescaleDB setup.
 
 The database uses a **two-tier architecture** optimized for high-frequency options data:
 
-1. **Hot Layer (Redis)** - Real-time data (200 updates/sec)
-   - In-memory cache for current option prices
-   - Sub-millisecond read latency
-   - Single source of truth for live data
+1. **Live layer (Go process + Redis)** - the backend keeps the live chain in memory and
+   publishes one batched update per second through Redis Pub/Sub; Redis also keeps the
+   latest chain in a hash for warm restarts
 
 2. **Cold Layer (TimescaleDB)** - Historical data
    - Persistent storage with automatic compression
@@ -160,6 +159,16 @@ Creates continuous aggregates for fast queries:
 - `option_1min` - 1-minute bars (4h retention)
 - `option_15min` - 15-minute bars (3d retention)
 - `option_1hour` - 1-hour bars (10d retention)
+
+Both refresh only the last 3 hours, which stays inside the 4-hour raw retention. Refreshing a bucket whose raw
+ticks were already dropped deletes that bucket.
+
+### 4. Existing databases: fix the refresh windows
+Databases created before this fix refresh `option_1hour` over 24 hours, so its history only reaches back 4-5
+hours. Run once on such a database (new databases already get the fixed policies from `03_aggregates.sql`):
+```bash
+psql -U postgres -d crypto_options_db -f scripts/05_fix_refresh_offsets.sql
+```
 
 ## Quick Setup
 
