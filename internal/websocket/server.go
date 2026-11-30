@@ -2,10 +2,10 @@ package websocket
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bytedance/sonic"
@@ -24,11 +24,18 @@ const (
 	pongWait       = 60 * time.Second
 	pingPeriod     = (pongWait * 9) / 10
 	maxMessageSize = 512 * 1024 // 512 KB
+
+	// A client may ask for a fresh snapshot at most this often; a snapshot is
+	// the largest message the hub produces, so this bounds the cost of a
+	// misbehaving or looping client.
+	resyncMinInterval = 2 * time.Second
 )
 
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
+	// permessage-deflate: batches are repetitive JSON and compress ~5-8x.
+	EnableCompression: true,
 	CheckOrigin: func(r *http.Request) bool {
 		// Allow all origins for development
 		// TODO: Restrict in production
@@ -45,13 +52,33 @@ type WSServer struct {
 	broadcast   chan []byte
 	register    chan *WSClient
 	unregister  chan *WSClient
+	resyncReq   chan *WSClient     // clients asking the hub for a fresh snapshot
 	ctx         context.Context    // Server context for coordinating shutdown
 	cancel      context.CancelFunc // Cancels ctx when Stop() is called
+
+	// lastSeq/lastEpoch identify the newest batch the hub has broadcast. They and
+	// snapCache are only touched by the run goroutine, which is what serializes
+	// snapshots with broadcasts.
+	lastSeq   uint64
+	lastEpoch int64
+	snapCache snapshotCache
+
+	resyncs atomic.Uint64 // snapshots served on client request
+}
+
+// snapshotCache holds the marshalled snapshot for one batch position so clients
+// connecting within the same publish interval share a single marshal.
+type snapshotCache struct {
+	seq   uint64
+	epoch int64
+	data  []byte
+	count int
 }
 
 // OptionCacheReader interface for reading from Redis
 type OptionCacheReader interface {
 	GetOptions(ctx context.Context, underlying, optionType string) ([]*types.OptionState, error)
+	IndexPrices() map[string]float64
 }
 
 // WSClient represents a connected WebSocket client
@@ -63,6 +90,51 @@ type WSClient struct {
 	closedChan chan struct{}
 	ctx        context.Context    // Client context, derived from server context
 	cancel     context.CancelFunc // Cancels ctx when client disconnects
+
+	// droppedMessages counts messages discarded because the client could not keep
+	// up. Dropping the oldest message keeps the queue bounded and the client live.
+	droppedMessages uint64
+}
+
+// enqueue queues a message for this client without ever blocking the caller.
+//
+// Market data is state based: the newest message supersedes older ones, so when
+// the bounded queue is full the OLDEST message is evicted instead of disconnecting
+// the client ("Removed N slow clients"). This keeps slow browsers connected while
+// guaranteeing the hub never blocks on a single slow consumer.
+//
+// The send channel is never closed, so a concurrent unregister cannot make this
+// panic with "send on closed channel"; closedChan is the sole shutdown signal.
+func (c *WSClient) enqueue(data []byte) bool {
+	select {
+	case <-c.closedChan:
+		return false
+	default:
+	}
+
+	select {
+	case c.send <- data:
+		return true
+	default:
+	}
+
+	// Queue full - drop the oldest queued message to make room for the fresh one.
+	select {
+	case <-c.send:
+	default:
+	}
+
+	select {
+	case c.send <- data:
+		dropped := atomic.AddUint64(&c.droppedMessages, 1)
+		// Rate limit the log so a persistently slow client cannot spam the output.
+		if dropped == 1 || dropped%500 == 0 {
+			log.Printf("[WSClient] Send queue full, dropped %d oldest message(s) (client stays connected)", dropped)
+		}
+		return true
+	default:
+		return false
+	}
 }
 
 // NewWSServer creates a new WebSocket server
@@ -76,9 +148,10 @@ func NewWSServer(redisClient *cache.RedisClient) *WSServer {
 	return &WSServer{
 		redisClient: redisClient,
 		clients:     make(map[*WSClient]bool),
-		broadcast:   make(chan []byte, 10000), // Buffered for 26s @ 384 msg/sec
+		broadcast:   make(chan []byte, 64),
 		register:    make(chan *WSClient),
 		unregister:  make(chan *WSClient),
+		resyncReq:   make(chan *WSClient, 16),
 		ctx:         ctx,
 		cancel:      cancel,
 	}
@@ -114,24 +187,35 @@ func (s *WSServer) run() {
 		case client := <-s.register:
 			s.clientsMu.Lock()
 			s.clients[client] = true
+			clientCount := len(s.clients)
 			s.clientsMu.Unlock()
-			log.Printf("[WSServer] Client connected (total: %d)", len(s.clients))
+			log.Printf("[WSServer] Client connected (total: %d)", clientCount)
+			// Registering and snapshotting in the same hub step means no batch can
+			// reach this client's queue ahead of its snapshot.
+			s.sendSnapshot(client)
+
+		case client := <-s.resyncReq:
+			if s.sendSnapshot(client) {
+				s.resyncs.Add(1)
+			}
 
 		case client := <-s.unregister:
 			s.clientsMu.Lock()
 			if _, ok := s.clients[client]; ok {
 				delete(s.clients, client)
-				// Close the send channel safely using sync.Once
+				// Signal shutdown. Never close client.send: producers may still be
+				// enqueueing, and sending on a closed channel panics.
 				client.closeOnce.Do(func() {
-					close(client.send)
 					close(client.closedChan)
 				})
+				client.cancel()
 			}
 			clientCount := len(s.clients)
 			s.clientsMu.Unlock()
 			log.Printf("[WSServer] Client disconnected (total: %d)", clientCount)
 
 		case message := <-s.broadcast:
+			s.trackPosition(message)
 			// Snapshot clients under read lock to avoid holding lock during iteration
 			s.clientsMu.RLock()
 			clients := make([]*WSClient, 0, len(s.clients))
@@ -140,33 +224,11 @@ func (s *WSServer) run() {
 			}
 			s.clientsMu.RUnlock()
 
-			// Broadcast to all clients without holding any lock
-			var slowClients []*WSClient
+			// Broadcast without holding any lock. enqueue never blocks: when a
+			// client's queue is full the oldest message is dropped, so one slow
+			// browser can neither stall the hub nor lose its connection.
 			for _, client := range clients {
-				select {
-				case client.send <- message:
-					// Successfully sent
-				default:
-					// Client's send buffer is full, mark for removal
-					slowClients = append(slowClients, client)
-				}
-			}
-
-			// Remove slow clients under write lock
-			if len(slowClients) > 0 {
-				s.clientsMu.Lock()
-				for _, client := range slowClients {
-					if _, ok := s.clients[client]; ok {
-						delete(s.clients, client)
-						// Close channels safely using sync.Once
-						client.closeOnce.Do(func() {
-							close(client.send)
-							close(client.closedChan)
-						})
-					}
-				}
-				s.clientsMu.Unlock()
-				log.Printf("[WSServer] Removed %d slow clients", len(slowClients))
+				client.enqueue(message)
 			}
 		}
 	}
@@ -281,88 +343,117 @@ func (s *WSServer) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	client := &WSClient{
 		conn:       conn,
-		send:       make(chan []byte, 1000), // Buffered for 2.6s @ 384 msg/sec per client
+		send:       make(chan []byte, 32), // ~30s of one-per-second batches
 		server:     s,
 		closedChan: make(chan struct{}),
 		ctx:        ctx,
 		cancel:     cancel,
 	}
 
-	// Register client synchronously to avoid race condition
-	s.clientsMu.Lock()
-	s.clients[client] = true
-	clientCount := len(s.clients)
-	s.clientsMu.Unlock()
-	log.Printf("[WSServer] Client connected (total: %d)", clientCount)
-
-	// Send initial snapshot of all options (now safe since client is registered)
-	go s.sendInitialSnapshot(client)
-
-	// Start client goroutines
 	go client.writePump()
+
+	// The hub registers the client and queues its snapshot atomically.
+	select {
+	case s.register <- client:
+	case <-s.ctx.Done():
+		cancel()
+		conn.Close()
+		return
+	}
 
 	// readPump blocks until disconnect, then triggers cleanup
 	client.readPump()
 }
 
-// sendInitialSnapshot sends current state of all options to newly connected client
-func (s *WSServer) sendInitialSnapshot(client *WSClient) {
-	// Get all options from Redis (primary source)
-	var options []*types.OptionState
-	var err error
+// trackPosition records the seq/epoch of a broadcast batch. Only those two
+// fields are decoded; anything that is not a batch carrying a seq is ignored.
+func (s *WSServer) trackPosition(message []byte) {
+	var h struct {
+		Type  string `json:"type"`
+		Seq   uint64 `json:"seq"`
+		Epoch int64  `json:"epoch"`
+	}
+	if err := sonic.Unmarshal(message, &h); err != nil || h.Type != "batch" || h.Seq == 0 {
+		return
+	}
+	s.lastSeq, s.lastEpoch = h.Seq, h.Epoch
+}
 
+// buildSnapshot returns the marshalled snapshot for the current batch position
+// (nil when there is nothing to send). It runs on the hub goroutine.
+//
+// The store is always at or ahead of the last broadcast batch, so the snapshot
+// reflects at least everything up to lastSeq and every batch queued after it
+// has a higher seq: the client can apply the snapshot and then those batches.
+func (s *WSServer) buildSnapshot() ([]byte, int) {
+	if s.lastSeq > 0 && s.snapCache.seq == s.lastSeq && s.snapCache.epoch == s.lastEpoch && s.snapCache.data != nil {
+		return s.snapCache.data, s.snapCache.count
+	}
+
+	var options []*types.OptionState
 	if s.optionCache != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(s.ctx, 2*time.Second)
 		defer cancel()
+		var err error
 		options, err = s.optionCache.GetOptions(ctx, "", "") // Get all options
 		if err != nil {
 			log.Printf("[WSServer] Failed to get options from Redis: %v", err)
 		}
 	}
-
-	// Fallback to in-memory store if Redis fails
 	if len(options) == 0 {
-		log.Println("[WSServer] WARNING: No options available for initial snapshot - client will see empty table!")
-		return
+		log.Println("[WSServer] WARNING: No options available for snapshot - client will see empty table!")
+		return nil, 0
 	}
 
-	// Create snapshot message
-	snapshot := map[string]interface{}{
+	data, err := sonic.Marshal(map[string]interface{}{
 		"type":    "snapshot",
+		"ts":      time.Now().UnixMilli(),
+		"seq":     s.lastSeq,
+		"epoch":   s.lastEpoch,
 		"count":   len(options),
-		"options": options,
-	}
-
-	data, err := sonic.Marshal(snapshot)
+		"options": types.ToWirePtrs(options),
+		"index":   s.optionCache.IndexPrices(),
+	})
 	if err != nil {
 		log.Printf("[WSServer] Failed to marshal snapshot: %v", err)
-		return
+		return nil, 0
 	}
+	// Before the first batch there is no position to key on, and the store is
+	// still filling, so don't reuse that snapshot.
+	if s.lastSeq > 0 {
+		s.snapCache = snapshotCache{seq: s.lastSeq, epoch: s.lastEpoch, data: data, count: len(options)}
+	}
+	return data, len(options)
+}
 
-	// Snapshot prepared (logging removed for production)
-
-	// Check if client is still registered before sending
+// sendSnapshot queues a snapshot for one client and reports whether it was
+// queued. Called from the hub goroutine only (initial connect and resync).
+func (s *WSServer) sendSnapshot(client *WSClient) bool {
 	s.clientsMu.RLock()
 	_, exists := s.clients[client]
 	s.clientsMu.RUnlock()
-
 	if !exists {
 		log.Println("[WSServer] Client disconnected before snapshot could be sent")
-		return
+		return false
 	}
 
-	// Send to client with timeout, checking if client is closed
-	select {
-	case client.send <- data:
-		log.Printf("[WSServer] ✓ Sent initial snapshot (%d options, %d bytes) to client", len(options), len(data))
-	case <-client.closedChan:
-		log.Println("[WSServer] Client closed before snapshot could be sent")
-	case <-time.After(5 * time.Second):
-		log.Println("[WSServer] Timeout sending initial snapshot")
-	case <-s.ctx.Done():
-		log.Println("[WSServer] Server shutting down, skipping snapshot")
+	data, count := s.buildSnapshot()
+	if data == nil {
+		return false
 	}
+
+	// enqueue is non-blocking and evicts the oldest queued message when needed,
+	// so this only fails if the client has already gone away.
+	if !client.enqueue(data) {
+		log.Println("[WSServer] Client closed before snapshot could be sent")
+		return false
+	}
+	log.Printf("[WSServer] Queued snapshot (%d options, %d bytes, seq %d) for client", count, len(data), s.lastSeq)
+	return true
 }
+
+// Resyncs returns how many client-requested snapshots the hub has served.
+func (s *WSServer) Resyncs() uint64 { return s.resyncs.Load() }
 
 // GetClientCount returns the number of connected clients
 func (s *WSServer) GetClientCount() int {
@@ -376,8 +467,12 @@ func (c *WSClient) readPump() {
 	defer func() {
 		// Cancel context to signal writePump to stop
 		c.cancel()
-		// Unregister client (will close channels)
-		c.server.unregister <- c
+		// Unregister client, but never block forever if the whole server is
+		// shutting down (the hub goroutine has already exited).
+		select {
+		case c.server.unregister <- c:
+		case <-c.server.ctx.Done():
+		}
 		// Close connection
 		c.conn.Close()
 	}()
@@ -389,15 +484,34 @@ func (c *WSClient) readPump() {
 		return nil
 	})
 
+	var lastResync time.Time
 	for {
-		_, _, err := c.conn.ReadMessage()
+		msgType, data, err := c.conn.ReadMessage()
 		if err != nil {
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
 				log.Printf("[WSClient] Unexpected close: %v", err)
 			}
 			break
 		}
-		// We don't expect messages from clients, just keep connection alive
+		// The only client message is a resync request; everything else is ignored.
+		if msgType != websocket.TextMessage {
+			continue
+		}
+		var req struct {
+			Type string `json:"type"`
+		}
+		if sonic.Unmarshal(data, &req) != nil || req.Type != "resync" {
+			continue
+		}
+		if !lastResync.IsZero() && time.Since(lastResync) < resyncMinInterval {
+			continue
+		}
+		lastResync = time.Now()
+		select {
+		case c.server.resyncReq <- c:
+		case <-c.ctx.Done():
+		case <-c.server.ctx.Done():
+		}
 	}
 }
 
@@ -449,29 +563,13 @@ func (c *WSClient) writePump() {
 	}
 }
 
-// PublishOptionUpdate publishes an option update to Redis Pub/Sub
-func PublishOptionUpdate(ctx context.Context, redisClient *cache.RedisClient, instrumentName string, option *types.OptionState) error {
-	if redisClient == nil {
-		return nil // Redis not available, skip
+// Broadcast hands a message to every connected client without going through
+// Redis. Used when Redis is not configured or a publish fails.
+func (s *WSServer) Broadcast(message []byte) {
+	select {
+	case s.broadcast <- message:
+	case <-s.ctx.Done():
+	default:
+		log.Println("[WSServer] Broadcast channel full, dropping local message")
 	}
-
-	// Create update message
-	update := map[string]interface{}{
-		"type":            "update",
-		"instrument_name": instrumentName,
-		"option":          option,
-		"timestamp":       time.Now().Unix(),
-	}
-
-	data, err := sonic.Marshal(update)
-	if err != nil {
-		return fmt.Errorf("failed to marshal option update: %w", err)
-	}
-
-	// Publish to Redis
-	err = redisClient.GetClient().Publish(ctx, OptionUpdatesChannel, string(data)).Err()
-	if err != nil {
-		log.Printf("[PublishOptionUpdate] Failed to publish %s: %v", instrumentName, err)
-	}
-	return err
 }
