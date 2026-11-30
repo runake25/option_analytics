@@ -1,0 +1,293 @@
+@import 'tailwindcss';
+
+/*
+ * Options Desk design tokens.
+ * Colour carries meaning only: calls are glacier blue, puts are ember orange (a pair that
+ * survives red/green colour blindness), P&L is green/red but always with an explicit sign,
+ * and implied volatility gets its own heat ramp (indigo -> magenta -> amber).
+ */
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #141621;
+  --panel: #1b1e2b;
+  --raised: #232736;
+  /* Floating surfaces (tooltips, menus, dialogs, toasts): opaque and a step above everything they cover. */
+  --pop: #2b3045;
+  --line: #2a2f42;
+  --line-strong: #3a4058;
+  --fg: #e4e6ef;
+  --muted: #8a90a8;
+  --faint: #5f657d;
+  --call: #6fb7ff;
+  --put: #ff8a5c;
+  --pos: #3ddc97;
+  --neg: #ff5d6c;
+  /* Order-book colours for the chain's bid (green) and ask (red) text; >= 4.5:1 on the ITM and selected tints. */
+  --bid: #3ddc97;
+  --ask: #ff7482;
+  --accent: #9d8cff;
+  --accent-fg: #14122b;
+  --warn: #f2c14e;
+  --heat-0: #2b2f7a;
+  --heat-1: #5b3fb0;
+  --heat-2: #a2449b;
+  --heat-3: #e0607a;
+  --heat-4: #f2a541;
+  --shadow: 0 10px 30px rgb(0 0 0 / 0.55), 0 0 0 1px rgb(0 0 0 / 0.3);
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f3ede0;
+  --panel: #fbf8f1;
+  --raised: #f6f1e6;
+  --pop: #ffffff;
+  --line: #e2dbca;
+  --line-strong: #cdc4ae;
+  --fg: #26211a;
+  --muted: #5e5646;
+  --faint: #736a58;
+  --call: #1f65c0;
+  --put: #b04411;
+  --pos: #0b7a4d;
+  --neg: #c22d44;
+  --bid: #08683f;
+  --ask: #a8213a;
+  --accent: #8a6212;
+  --accent-fg: #fffaf0;
+  --warn: #8c5f00;
+  --heat-0: #c9cdf5;
+  --heat-1: #b9a6ee;
+  --heat-2: #e79ccd;
+  --heat-3: #f5a7a4;
+  --heat-4: #f7c77b;
+  --shadow: 0 12px 32px rgb(60 45 20 / 0.22), 0 1px 3px rgb(60 45 20 / 0.12);
+}
+
+/*
+ * One side-column width for every page that has a main column and a side column (Markets chain | ticket, Volatility,
+ * the contract page, Builder, Desk). Grid templates are `minmax(0,1fr) var(--side-w)` (or side-first on the contract
+ * page). Below lg every page is a single column and the token is unused.
+ */
+:root {
+  --side-w: 400px;
+}
+@media (min-width: 1536px) {
+  :root {
+    --side-w: 440px;
+  }
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-pop: var(--pop);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-call: var(--call);
+  --color-put: var(--put);
+  --color-pos: var(--pos);
+  --color-neg: var(--neg);
+  --color-bid: var(--bid);
+  --color-ask: var(--ask);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-warn: var(--warn);
+  --font-sans: 'IBM Plex Sans Condensed', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --shadow-pop: var(--shadow);
+}
+
+@layer base {
+  html {
+    font-size: 13px;
+  }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    min-width: 320px;
+  }
+  #root {
+    min-height: 100dvh;
+  }
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+    border-radius: 3px;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--accent) 35%, transparent);
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+}
+
+@layer utilities {
+  /* Numbers: monospace with tabular figures, so columns of prices line up digit by digit. */
+  .num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: 'tnum' 1, 'zero' 1;
+    letter-spacing: -0.01em;
+  }
+  .heat-ramp {
+    background: linear-gradient(90deg, var(--heat-0), var(--heat-1), var(--heat-2), var(--heat-3), var(--heat-4));
+  }
+}
+
+/* Quote cell pulse when a bid/ask actually changes: a short edge line shows direction. */
+@keyframes od-up {
+  from {
+    box-shadow: inset 0 2px 0 var(--pos);
+    background: color-mix(in oklab, var(--fg) 10%, transparent);
+  }
+}
+@keyframes od-down {
+  from {
+    box-shadow: inset 0 -2px 0 var(--neg);
+    background: color-mix(in oklab, var(--fg) 10%, transparent);
+  }
+}
+.tick-up {
+  animation: od-up 0.9s ease-out;
+}
+.tick-down {
+  animation: od-down 0.9s ease-out;
+}
+
+/*
+ * Motion. A desk tool moves only to show a change of state: the selection thumb follows the chosen item, More opens
+ * to its height, the phone sheet slides up, and placeholders shimmer while data loads. Nothing flies, rolls or loops.
+ */
+:root {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-1: 120ms;
+  --dur-2: 200ms;
+}
+
+/* Sliding selection thumb shared by segmented controls and the expiry strip (useIndicator). */
+.od-ind {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    transform var(--dur-2) var(--ease-out),
+    width var(--dur-2) var(--ease-out),
+    height var(--dur-2) var(--ease-out);
+}
+.od-ind[data-on] {
+  opacity: 1;
+}
+.od-ind[data-instant] {
+  transition: none;
+}
+
+@keyframes od-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes od-sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes od-shimmer {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+.od-fade-in {
+  animation: od-fade-in var(--dur-2) var(--ease-out);
+}
+.od-sheet-in {
+  animation: od-sheet-in var(--dur-2) var(--ease-out);
+}
+.od-skeleton {
+  background: linear-gradient(90deg, var(--raised) 0%, color-mix(in oklab, var(--raised), var(--fg) 7%) 50%, var(--raised) 100%);
+  background-size: 200% 100%;
+  animation: od-shimmer 1.4s linear infinite;
+}
+
+/* Expand and collapse to the content's own height (grid row 0fr -> 1fr), no measuring. */
+.od-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--dur-2) var(--ease-out),
+    opacity var(--dur-2) linear;
+}
+.od-collapse[data-open] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.od-collapse > * {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Chain crosshair: the hovered strike row is lit across calls, strike and puts. */
+.chain-row:hover {
+  background: color-mix(in oklab, var(--fg) 4%, transparent);
+}
+.chain-row:hover [role='rowheader'] {
+  background: color-mix(in oklab, var(--accent) 16%, var(--raised));
+}
+
+/* Horizontal scrollers fade at an edge only while there is more content beyond it. */
+.od-fade-x[data-more-left] {
+  mask-image: linear-gradient(90deg, transparent 0, #000 28px);
+}
+.od-fade-x[data-more-right] {
+  mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent 100%);
+}
+.od-fade-x[data-more-left][data-more-right] {
+  mask-image: linear-gradient(90deg, transparent 0, #000 28px, #000 calc(100% - 28px), transparent 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* cmdk command palette */
+[cmdk-list] {
+  max-height: min(60vh, 420px);
+  overflow: auto;
+}
+[cmdk-item][data-selected='true'] {
+  background: var(--raised);
+}
+[cmdk-group-heading] {
+  padding: 8px 12px 4px;
+  color: var(--faint);
+  font-size: 11px;
+}
