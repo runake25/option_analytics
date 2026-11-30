@@ -53,8 +53,8 @@ type OptionState struct {
 	Expiration string `json:"expiration"`  // 16 bytes pointer+len (e.g., "4OCT25")
 	// Running total: 312 bytes (fits in 5 cache lines)
 
-	// ============= DEPRECATED/UNUSED =============
-	OpenInterest float64 `json:"-"` // REMOVED: Always 0 from Deribit, wastes 8 bytes
+	// Open interest in contracts, from the Deribit ticker and book summary.
+	OpenInterest float64 `json:"open_interest"`
 }
 
 // ============= VALIDATION & MEMORY EFFICIENCY =============
