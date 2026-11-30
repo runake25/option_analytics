@@ -1,5 +1,6 @@
 // Type definitions for option data from backend API
-// Matches the OptionState struct in internal/store/option_store.go
+// REST /api/options returns the full internal/types.OptionState; the WebSocket sends the compact
+// types.WireOption (same keys, subset). Fields marked optional below are absent on the socket.
 
 export interface OptionData {
   instrument_name: string;
@@ -17,16 +18,17 @@ export interface OptionData {
   bid_iv: number;
   ask_iv: number;
   open_interest: number;
-  volume_24h: number;
+  /** Not sent over the WebSocket (compact wire payload); use REST /api/options if ever needed. */
+  volume_24h?: number;
   volume_usd: number;
   delta: number;
   gamma: number;
   vega: number;
   theta: number;
-  rho: number;
-  theoretical_price: number;
-  price_deviation_pct: number;
-  price_deviation_abs: number;
+  rho?: number; // REST only, not on the WebSocket
+  theoretical_price?: number; // REST only, not on the WebSocket
+  price_deviation_pct?: number; // REST only, not on the WebSocket
+  price_deviation_abs?: number; // REST only, not on the WebSocket
   timestamp: string;
 }
 
