@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   redis:
     image: redis:7-alpine
@@ -24,7 +22,13 @@ services:
       - POSTGRES_DB=crypto_options_db
     volumes:
       - timescaledb-data:/var/lib/postgresql/data
-      - ./scripts:/docker-entrypoint-initdb.d  # Auto-run SQL scripts on first startup
+      # Only SQL files run on first init. Mounting the whole ./scripts directory
+      # made Postgres execute init-ssl.sh (a host-side nginx/certbot script),
+      # which fails with "dig: command not found" and exits the container (127).
+      - ./scripts/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./scripts/02_policies.sql:/docker-entrypoint-initdb.d/02_policies.sql:ro
+      - ./scripts/03_aggregates.sql:/docker-entrypoint-initdb.d/03_aggregates.sql:ro
+      - ./scripts/04_bates.sql:/docker-entrypoint-initdb.d/04_bates.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d crypto_options_db"]
       interval: 10s
@@ -48,11 +52,10 @@ services:
     environment:
       - RISK_FREE_RATE=0.0
       - REDIS_URL=redis:6379
-      - TIMESCALEDB_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@timescaledb:5432/${POSTGRES_DB:-crypto_options_db}?sslmode=disable
+      - TIMESCALEDB_URL=postgres://postgres:postgres@timescaledb:5432/crypto_options_db?sslmode=disable
       - CURRENCIES=BTC,ETH
       - EXPIRY_MONTHS=6
       - MAX_STRIKE_DISTANCE=0.4
-      - WORKER_COUNT=30  # WebSocket message processing workers (default: 30, max: 100)
     depends_on:
       redis:
         condition: service_healthy
@@ -75,7 +78,10 @@ services:
       # Mount entire web directory for hot reload
       - ./web:/app
     environment:
-      - VITE_API_URL=http://localhost:8080
+      # Vite proxies /api and /ws to this (see web/vite.config.ts), so the browser stays same-origin.
+      - DEV_BACKEND=http://backend:8080
+    depends_on:
+      - backend
     command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
     networks:
       - app-network

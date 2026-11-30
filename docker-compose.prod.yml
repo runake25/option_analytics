@@ -1,20 +1,18 @@
-version: '3.8'
-
 services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    # Redis holds rebuildable state only (latest option snapshot, Pub/Sub fan-out,
+    # history query cache), so persistence is off: no AOF rewrites, no RDB dumps.
     command: >
-      redis-server 
-      --maxmemory 512mb
-      --maxmemory-policy volatile-lru
-      --timeout 0
-      --tcp-backlog 511
-      --appendonly yes
-      --appendfsync everysec
+      redis-server
+      --maxmemory 64mb
+      --maxmemory-policy allkeys-lru
+      --appendonly no
+      --save ""
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
+      interval: 30s
       timeout: 3s
       retries: 3
     networks:
@@ -22,23 +20,39 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '1'
-          memory: 512M
+          memory: 96M
 
   timescaledb:
     image: timescale/timescaledb:latest-pg16
     restart: unless-stopped
+    # Sized for a 1 GB host. Flags apply on every start, unlike initdb args.
+    command: >
+      postgres
+      -c shared_buffers=64MB
+      -c effective_cache_size=192MB
+      -c work_mem=4MB
+      -c maintenance_work_mem=32MB
+      -c max_connections=30
+      -c max_worker_processes=8
+      -c timescaledb.max_background_workers=4
+      -c random_page_cost=1.1
     environment:
       - POSTGRES_USER=${POSTGRES_USER:-postgres}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
       - POSTGRES_DB=${POSTGRES_DB:-crypto_options_db}
-      - POSTGRES_INITDB_ARGS=-c max_connections=200 -c shared_buffers=256MB -c effective_cache_size=1GB -c work_mem=16MB -c maintenance_work_mem=64MB -c random_page_cost=1.1
+      - TS_TUNE_MEMORY=384MB
     volumes:
       - timescaledb-data:/var/lib/postgresql/data
-      - ./scripts:/docker-entrypoint-initdb.d
+      # Only SQL files run on first init. Mounting the whole ./scripts directory
+      # made Postgres execute init-ssl.sh (a host-side nginx/certbot script),
+      # which fails with "dig: command not found" and exits the container (127).
+      - ./scripts/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./scripts/02_policies.sql:/docker-entrypoint-initdb.d/02_policies.sql:ro
+      - ./scripts/03_aggregates.sql:/docker-entrypoint-initdb.d/03_aggregates.sql:ro
+      - ./scripts/04_bates.sql:/docker-entrypoint-initdb.d/04_bates.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
-      interval: 10s
+      interval: 30s
       timeout: 5s
       retries: 5
     networks:
@@ -46,8 +60,7 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '2'
-          memory: 1G
+          memory: 384M
 
   backend:
     build:
@@ -63,10 +76,9 @@ services:
       - CURRENCIES=${CURRENCIES:-BTC,ETH}
       - EXPIRY_MONTHS=${EXPIRY_MONTHS:-6}
       - MAX_STRIKE_DISTANCE=${MAX_STRIKE_DISTANCE:-0.4}
-      - WORKER_COUNT=${WORKER_COUNT:-8}
-      - MAX_CONNECTIONS=100
-      - CONNECTION_TIMEOUT=30
-      - IDLE_TIMEOUT=60
+      - POLL_INTERVAL=${POLL_INTERVAL:-10s}
+      - PUBLISH_INTERVAL=${PUBLISH_INTERVAL:-1s}
+      - PERSIST_INTERVAL=${PERSIST_INTERVAL:-60s}
     depends_on:
       redis:
         condition: service_healthy
@@ -75,40 +87,35 @@ services:
     networks:
       - app-network
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/health"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
       interval: 30s
       timeout: 10s
       retries: 3
     deploy:
       resources:
         limits:
-          cpus: '2'
-          memory: 2G
-        reservations:
-          cpus: '1.5'
-          memory: 1G
+          memory: 256M
 
   frontend:
     build:
       context: ./web
       dockerfile: Dockerfile
       args:
-        - VITE_API_URL=${VITE_API_URL:-https://your-domain.com}
-        - VITE_WS_URL=${VITE_WS_URL:-wss://your-domain.com/ws}
+        - VITE_API_URL=${VITE_API_URL:-}
+        - VITE_WS_URL=${VITE_WS_URL:-}
         - NODE_ENV=production
     restart: unless-stopped
     networks:
       - app-network
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/"]
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:80/"]
       interval: 30s
       timeout: 10s
       retries: 3
     deploy:
       resources:
         limits:
-          cpus: '1'
-          memory: 512M
+          memory: 64M
 
   nginx:
     image: nginx:alpine
@@ -127,18 +134,14 @@ services:
     networks:
       - app-network
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost/health"]
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/health"]
       interval: 30s
       timeout: 10s
       retries: 3
     deploy:
       resources:
         limits:
-          cpus: '2'
-          memory: 256M
-        reservations:
-          cpus: '1'
-          memory: 128M
+          memory: 64M
 
   certbot:
     image: certbot/certbot:latest

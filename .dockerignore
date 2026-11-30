@@ -1,7 +1,30 @@
+# Build artifacts (air / local compiles)
 bin/
-.git/
-.kiro/
+tmp/
+server
+*.log
+
+# Frontend is built with its own context (./web) and has web/.dockerignore.
+# Excluding it here keeps 500MB+ of node_modules out of the Go build context.
+web/
+
+# Tests, docs, local tooling
 testdata/
 *.md
 test_e2e.sh
+
+# VCS / IDE / OS
+.git/
 .gitignore
+.kiro/
+.vscode/
+.idea/
+.DS_Store
+
+# Local env files
+.env
+.env.local
+.env.*.local
+
+# TLS material must never enter the build context
+nginx/ssl/

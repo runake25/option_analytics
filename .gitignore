@@ -1,16 +1,25 @@
-# Binaries and build output
+/*.md
+!/README.md
+/bates_mock
+/docs
+/testdata
+
+# Binaries for programs and plugins
 *.exe
 *.exe~
 *.dll
 *.so
 *.dylib
 bin/
-*.test
-*.out
-server
-/bates_mock/playground
+/server
 
-# Go workspace
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go build command
+*.out
+
+# Go workspace file
 go.work
 
 # IDE files
@@ -34,25 +43,11 @@ Thumbs.db
 logs/
 *.log
 
-# Environment variables — never commit credentials
+# Environment variables (NEVER commit credentials!)
 .env
-.env.*
-!.env.example
+.env.local
+.env.*.local
 
 # Dependencies
 vendor/
 node_modules/
-
-# Frontend build output
-web/dist/
-web/dist-ssr/
-web/*.local
-
-# Scratch / history (not part of the build)
-/docs
-/testdata
-
-# Root-level notes — only README/LICENSE are public
-/*.md
-!/README.md
-!/LICENSE

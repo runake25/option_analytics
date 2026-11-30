@@ -1,11 +1,11 @@
 #!/bin/bash
 # SSL Certificate Initialization Script
-# Run this once to set up SSL certificates for your-domain.com
+# Run this once to set up SSL certificates for $DOMAIN (default optiondashboard.site)
 
 set -e
 
-DOMAIN="your-domain.com"
-EMAIL="${SSL_EMAIL:-admin@your-domain.com}"
+DOMAIN="${DOMAIN:-optiondashboard.site}"
+EMAIL="${SSL_EMAIL:-admin@optiondashboard.site}"
 
 echo "🔐 SSL Certificate Setup for $DOMAIN"
 echo "======================================"
@@ -14,12 +14,12 @@ echo ""
 # Check if domain resolves to this server
 echo "📡 Checking DNS resolution..."
 DOMAIN_IP=$(dig +short $DOMAIN | tail -n1)
-SERVER_IP=$(curl -s ifconfig.me)
+SERVER_IP=$(curl -4 -s ifconfig.me)
 
 if [ "$DOMAIN_IP" != "$SERVER_IP" ]; then
     echo "⚠️  WARNING: Domain $DOMAIN resolves to $DOMAIN_IP"
     echo "   But this server's IP is $SERVER_IP"
-    echo "   Please update your DNS records on GoDaddy first!"
+    echo "   Please point your DNS records at this server first!"
     echo ""
     read -p "Continue anyway? (y/N) " -n 1 -r
     echo
@@ -55,7 +55,7 @@ http {
 
     server {
         listen 80;
-        server_name your-domain.com;
+        server_name _;
 
         location /.well-known/acme-challenge/ {
             root /var/www/certbot;
@@ -81,7 +81,7 @@ echo ""
 
 # Start nginx for certificate challenge
 echo "🚀 Starting nginx for certificate challenge..."
-docker-compose -f docker-compose.prod.yml up -d nginx
+docker compose -f docker-compose.prod.yml up -d nginx
 
 sleep 5
 
@@ -91,13 +91,12 @@ echo "   Email: $EMAIL"
 echo "   Domain: $DOMAIN"
 echo ""
 
-docker-compose -f docker-compose.prod.yml run --rm certbot \
+# Tested in the if (not via $?) so set -e can't exit with the temporary config left in place
+if docker compose -f docker-compose.prod.yml run --rm certbot \
   certonly --webroot --webroot-path=/var/www/certbot \
   --email "$EMAIL" \
   --agree-tos --no-eff-email \
-  -d "$DOMAIN"
-
-if [ $? -eq 0 ]; then
+  -d "$DOMAIN" -d "www.$DOMAIN"; then
     echo ""
     echo "✅ SSL certificate obtained successfully!"
     echo ""
@@ -109,15 +108,15 @@ if [ $? -eq 0 ]; then
     
     # Restart nginx with SSL config
     echo "🔄 Restarting nginx with SSL configuration..."
-    docker-compose -f docker-compose.prod.yml restart nginx
+    docker compose -f docker-compose.prod.yml restart nginx
     
     echo ""
     echo "✅ SSL setup complete!"
     echo "🌐 Your site is now available at: https://$DOMAIN"
     echo ""
     echo "📋 Next steps:"
-    echo "   1. Start all services: docker-compose -f docker-compose.prod.yml up -d"
-    echo "   2. Check logs: docker-compose -f docker-compose.prod.yml logs -f"
+    echo "   1. Start all services: docker compose -f docker-compose.prod.yml up -d"
+    echo "   2. Check logs: docker compose -f docker-compose.prod.yml logs -f"
     echo "   3. Visit: https://$DOMAIN"
     echo ""
 else
@@ -129,6 +128,9 @@ else
     echo "   2. Port 80 not accessible (check EC2 security group)"
     echo "   3. Domain doesn't point to this server"
     echo ""
+    if [ -f nginx/nginx.conf.backup ]; then
+        mv nginx/nginx.conf.backup nginx/nginx.conf
+    fi
     echo "To retry: ./scripts/init-ssl.sh"
     exit 1
 fi
