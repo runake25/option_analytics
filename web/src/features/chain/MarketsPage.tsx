@@ -21,7 +21,8 @@ import { chainMinWidth, COLUMN_DEFS } from './columns';
 import { deltaText, int, price } from '../../lib/format';
 import { ExpiryStrip } from './ExpiryStrip';
 import { expectedMove } from './expiryStats';
-import { expiryDate, expiryShort, ivText, NEAR_DEFAULT, NEAR_SIGMAS, nearTheMoney, strikesWithin } from './shared';
+import { chipDate, expiryDate, expiryShort, ivText, NEAR_DEFAULT, NEAR_SIGMAS, nearTheMoney, quoteCell, strikesWithin } from './shared';
+import { legLabel } from '../../position/model';
 import { Cart } from './Cart';
 import { useChainKeys } from './useChainKeys';
 
@@ -37,7 +38,7 @@ function ViewLinks({ view, onChange, watchCount }: { view: View; onChange: (v: V
       type="button"
       aria-current={view === v ? 'page' : undefined}
       onClick={() => onChange(v)}
-      className={cx('h-6 rounded-[4px] px-1.5 text-[12px]', view === v ? 'font-medium text-fg' : 'text-muted hover:text-fg')}
+      className={cx('h-6 rounded-[4px] px-1.5 text-[12px] coarse:h-[40px] coarse:px-2', view === v ? 'font-medium text-fg' : 'text-muted hover:text-fg')}
     >
       {label}
     </button>
@@ -128,6 +129,8 @@ function useStoredFlag(key: string, fallback: boolean): [boolean, (v: boolean) =
 
 const MS_PER_YEAR = 365 * 86_400_000;
 
+const UNDERLYING_NAME: Record<Underlying, string> = { BTC: 'Bitcoin', ETH: 'Ether' };
+
 /** Columns given up first when the ladder is too narrow to show them all; delta, the one a trader reads, goes last. */
 const DROP_ORDER: ChainColumn[] = ['gamma', 'theta', 'vega', 'vol', 'mark', 'oi', 'iv', 'delta'];
 /** Room for a vertical scrollbar beside the ladder. */
@@ -167,6 +170,58 @@ function ChainSkeleton() {
           <div className="od-skeleton h-[18px] rounded" />
         </div>
       ))}
+    </div>
+  );
+}
+
+/**
+ * Touch: a tap on the chain only selects, so the bar carries the trades: sell at the bid, buy at the ask, and the
+ * contract page, as three equal buttons under the contract's name.
+ */
+function TouchSelectionBar({ o, unit, onAdd }: { o: OptionData | null; unit: 'usd' | 'coin'; onAdd: (o: OptionData, side: 1 | -1) => void }) {
+  const size = useWorkspace((s) => (o ? normalizeQty(o.underlying, s.prefs.clickSize) : 1));
+  if (!o) return <div className="flex h-9 shrink-0 items-center border-t border-line px-2 text-[12px] text-muted">No contract selected</div>;
+  const qty = size === 1 ? '' : ` ${size}`;
+  const trade = (side: 1 | -1) => {
+    const kind = side === 1 ? 'ask' : 'bid';
+    const { text } = quoteCell(o, kind, 'price', unit);
+    const verb = side === 1 ? 'Buy' : 'Sell';
+    return (
+      <Button
+        disabled={text === '—'}
+        onClick={() => onAdd(o, side)}
+        aria-label={`Simulated ${verb.toLowerCase()} of ${size} ${legLabel(o.instrument_name)} at ${text}. Nothing is sent to Deribit.`}
+        className="h-[44px] min-w-0 gap-1 px-1"
+      >
+        {verb}
+        {qty} at <span className={cx('num', side === 1 ? 'text-ask' : 'text-bid')}>{text}</span>
+      </Button>
+    );
+  };
+  return (
+    <div className="flex shrink-0 flex-col gap-1.5 border-t border-line px-2 pt-1 pb-1.5">
+      <div className="flex h-5 min-w-0 items-center gap-3 overflow-hidden text-[12px] whitespace-nowrap text-muted">
+        <span className={cx('num font-medium', o.option_type === 'call' ? 'text-call' : 'text-put')}>
+          {chipDate(o.expiration)} {int(o.strike)} {o.option_type === 'call' ? 'Call' : 'Put'}
+        </span>
+        <span className="num">
+          Mark <span className="text-fg">{price(o.mark_price_usd, o.underlying)}</span>
+        </span>
+        <span className="num">
+          IV <span className="text-fg">{ivText(shownIv(o))}</span>
+        </span>
+      </div>
+      <div className="grid grid-cols-3 gap-1.5">
+        {trade(-1)}
+        {trade(1)}
+        <Link
+          to={`/option/${encodeURIComponent(o.instrument_name)}`}
+          className="inline-flex h-[44px] items-center justify-center gap-1 rounded-[5px] border border-line bg-raised text-[13px] font-medium text-fg"
+          title="History, Greeks and smile context for this contract"
+        >
+          Contract page <span aria-hidden="true">→</span>
+        </Link>
+      </div>
     </div>
   );
 }
@@ -234,6 +289,8 @@ export function MarketsPage() {
   const book = useActiveBook();
   const byName = useOptionMap();
   const isMobile = useMedia('(max-width: 767px)');
+  // A touch tap on the chain selects; trades go through the selection bar's buttons. A mouse click on a price trades.
+  const touch = useMedia('(pointer: coarse)');
   const [params, setParams] = useSearchParams();
   const now = useNow(30_000);
 
@@ -424,7 +481,8 @@ export function MarketsPage() {
 
   // Columns that fit the ladder's width; the rest are named in the Columns menu, never cut off at the edge.
   const side: Side = isMobile ? mobileSide : 'both';
-  const shownColumns = useMemo(() => fitColumns(prefs.columns, side, tabSize.w), [prefs.columns, side, tabSize.w]);
+  // A phone leaves Delta out: the price columns get the room, and the selection bar names the contract.
+  const shownColumns = useMemo(() => fitColumns(isMobile ? prefs.columns.filter((c) => c !== 'delta') : prefs.columns, side, tabSize.w), [prefs.columns, side, tabSize.w, isMobile]);
   const hiddenColumns = useMemo(() => prefs.columns.filter((c) => !shownColumns.includes(c)), [prefs.columns, shownColumns]);
 
   const lo = chainAll[0]?.strike;
@@ -498,7 +556,7 @@ export function MarketsPage() {
       {view === 'chain' && !isMobile && <span aria-hidden="true" className="mx-1 h-4 w-px bg-line" />}
       <ViewLinks view={view} onChange={setView} watchCount={watchlist.length} />
       {isMobile && hasLegs && (
-        <Button size="sm" variant="primary" data-book-chip aria-haspopup="dialog" onClick={() => setSheetOpen(true)} title="The simulated book: nothing is sent to Deribit">
+        <Button size="sm" variant="primary" className="coarse:h-[40px]" data-book-chip aria-haspopup="dialog" onClick={() => setSheetOpen(true)} title="The simulated book: nothing is sent to Deribit">
           Sim book ({book.legs.length})
         </Button>
       )}
@@ -531,6 +589,7 @@ export function MarketsPage() {
           selected={selected}
           holdings={holdings}
           side={side}
+          trade={!touch}
           onSelect={onPick}
           onAdd={onAdd}
           onReduce={onReduce}
@@ -570,7 +629,13 @@ export function MarketsPage() {
       <div ref={tabRef} id="markets-view" className="relative min-h-0 flex-1">
         {content}
       </div>
-      {view === 'chain' && !loading && <SelectionBar o={selectedOpt?.underlying === u ? selectedOpt : null} isMobile={isMobile} />}
+      {view === 'chain' &&
+        !loading &&
+        (touch ? (
+          <TouchSelectionBar o={selectedOpt?.underlying === u ? selectedOpt : null} unit={prefs.unit} onAdd={onAdd} />
+        ) : (
+          <SelectionBar o={selectedOpt?.underlying === u ? selectedOpt : null} isMobile={isMobile} />
+        ))}
     </Panel>
   );
 
@@ -578,6 +643,11 @@ export function MarketsPage() {
   const header =
     view === 'chain' ? (
       <div className="flex shrink-0 flex-col gap-1.5 rounded-md border border-line bg-panel px-3 py-2">
+        {summary && (
+          <p className="text-[12px] text-muted">
+            {UNDERLYING_NAME[u]} options for {chipDate(summary.code)}. {touch ? 'Tap a row to trade' : 'Click a bid or ask to trade'} (simulated).
+          </p>
+        )}
         {expiries.length > 0 ? (
           <ExpiryStrip expiries={expiries} value={expiry} now={now} onChange={(c) => setParam('exp', c)} />
         ) : (
@@ -620,7 +690,7 @@ export function MarketsPage() {
             <div className="od-fade-in fixed inset-0 z-30 bg-bg/70" onClick={() => setSheetOpen(false)} aria-hidden="true" />
             <div role="dialog" aria-label="Simulated position cart" className="od-sheet-in fixed inset-x-0 bottom-0 z-30 flex h-[72dvh] flex-col gap-1.5 rounded-t-lg border-t border-line-strong bg-bg p-1.5 shadow-pop">
               <div className="mx-auto h-1 w-10 shrink-0 rounded-full bg-line-strong" aria-hidden="true" />
-              <Button size="sm" className="self-end" onClick={() => setSheetOpen(false)}>
+              <Button size="sm" className="self-end coarse:h-[40px] coarse:px-4" onClick={() => setSheetOpen(false)}>
                 Close
               </Button>
               <div className="min-h-0 flex-1">

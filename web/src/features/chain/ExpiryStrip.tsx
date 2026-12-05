@@ -3,21 +3,7 @@ import type { ExpirySummary } from '../../lib/options';
 import { useScrollFade } from '../../ui/chart';
 import { useIndicator } from '../../ui/motion';
 import { cx } from '../../ui/util';
-import { expiryShort, tenorTag, timeLeft } from './shared';
-
-/** "29 Nov" without the year, for chips; the year shows only when it is not this one. */
-const chipDates = new Map<string, string>();
-function chipDate(code: string, time: number): string {
-  const year = new Date().getUTCFullYear();
-  const key = `${code}|${year}`;
-  let out = chipDates.get(key);
-  if (out === undefined) {
-    const full = expiryShort(code);
-    out = new Date(time).getUTCFullYear() === year ? full.replace(/ '\d\d$/, '') : full;
-    chipDates.set(key, out);
-  }
-  return out;
-}
+import { chipDate, expiryShort, tenorTag, timeLeft } from './shared';
 
 /**
  * One chip per expiry, front first, each just its date: the selected expiry's time left, forward and vol are on the
@@ -54,11 +40,11 @@ export function ExpiryStrip({ expiries, value, now, onChange }: { expiries: Expi
               title={`${expiryShort(e.code)} 08:00 UTC · ${timeLeft(left)} left`}
               onClick={() => onChange(e.code)}
               className={cx(
-                'relative h-7 shrink-0 rounded-[5px] border border-transparent px-2.5 text-[13px] whitespace-nowrap',
+                'relative h-7 shrink-0 rounded-[5px] border border-transparent px-2.5 text-[13px] whitespace-nowrap coarse:h-[40px]',
                 on ? 'font-semibold text-fg' : 'text-muted hover:border-line hover:text-fg',
               )}
             >
-              {chipDate(e.code, e.time)}
+              {chipDate(e.code)}
             </button>
           );
         })}

@@ -118,7 +118,7 @@ export function ExpiryFacts({ rows, expiry, forward, index, atmIv, volumeUsd, oi
           aria-controls={moreId}
           onClick={() => setMore(!more)}
           title={more ? 'Hide the secondary stats' : 'Risk reversal, butterfly, straddle, volume, open interest and put/call OI'}
-          className="ml-auto inline-flex h-6 items-center gap-1 rounded-[4px] px-1.5 text-[12px] text-muted transition-colors hover:bg-raised hover:text-fg"
+          className="ml-auto inline-flex h-6 items-center gap-1 rounded-[4px] px-1.5 text-[12px] text-muted transition-colors hover:bg-raised hover:text-fg coarse:-my-[10px] coarse:h-[40px] coarse:px-2"
         >
           {more ? 'Less' : 'More'}
           <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" className={cx(more && 'rotate-180')}>
