@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useOptionMap } from '../../data/hooks';
 import { IconStar } from '../../ui/icons';
 import { Term } from '../../ui/data';
-import { Button, InfoTip } from '../../ui/primitives';
+import { Button, HIT_40, InfoTip } from '../../ui/primitives';
 import { cx, signTone } from '../../ui/util';
 import { coin, compactQty, money, price } from '../../lib/format';
 import { MIN_QTY, askUsd, bidUsd, shownIv, spreadPct } from '../../lib/options';
@@ -27,7 +27,7 @@ export function WatchStar({ instrument, className }: { instrument: string; class
         e.stopPropagation();
         toggle(instrument);
       }}
-      className={cx('grid size-6 place-items-center rounded-[4px] hover:bg-raised', on ? 'text-warn' : 'text-faint hover:text-fg', className)}
+      className={cx('grid size-6 place-items-center rounded-[4px] hover:bg-raised', HIT_40, on ? 'text-warn' : 'text-faint hover:text-fg', className)}
     >
       <IconStar filled={on} />
     </button>
@@ -147,22 +147,22 @@ export function AddControls({ o, big = true, footnote = true, label = 'Size' }: 
       <div className="grid grid-cols-2 gap-x-2 gap-y-1">
         <Button
           variant="buy"
-          className={cx('flex-col gap-0 leading-tight', big ? 'h-11' : 'h-9')}
+          className={cx('h-auto! flex-col gap-0 py-1 leading-tight', big ? 'min-h-11' : 'min-h-9')}
           onClick={() => make(1)}
-          title={`Add a simulated long at ${price(longPx, o.underlying)} to ${book.name}`}
-          aria-label={`Add a simulated long of ${qty} ${name} at ${price(longPx, o.underlying)} to ${book.name}`}
+          title={`Simulated buy at ${price(longPx, o.underlying)} to ${book.name}`}
+          aria-label={`Simulated buy of ${qty} ${name} at ${price(longPx, o.underlying)} to ${book.name}`}
         >
-          <span>Add long</span>
+          <span>Buy</span>
           <span className="num text-[12px] opacity-80">at {price(longPx, o.underlying)}</span>
         </Button>
         <Button
           variant="sell"
-          className={cx('flex-col gap-0 leading-tight', big ? 'h-11' : 'h-9')}
+          className={cx('h-auto! flex-col gap-0 py-1 leading-tight', big ? 'min-h-11' : 'min-h-9')}
           onClick={() => make(-1)}
-          title={`Add a simulated short at ${price(shortPx, o.underlying)} to ${book.name}`}
-          aria-label={`Add a simulated short of ${qty} ${name} at ${price(shortPx, o.underlying)} to ${book.name}`}
+          title={`Simulated sell at ${price(shortPx, o.underlying)} to ${book.name}`}
+          aria-label={`Simulated sell of ${qty} ${name} at ${price(shortPx, o.underlying)} to ${book.name}`}
         >
-          <span>Add short</span>
+          <span>Sell</span>
           <span className="num text-[12px] opacity-80">at {price(shortPx, o.underlying)}</span>
         </Button>
         <VsMark px={longPx} mark={mark} side={1} underlying={o.underlying} />

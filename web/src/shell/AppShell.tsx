@@ -24,7 +24,10 @@ function DevCrash({ at }: { at: 'page' | 'shell' }) {
   return null;
 }
 
-/** The routed page, inside its own error boundary: a crash keeps the shell and clears when the path changes. */
+/**
+ * The routed page, inside its own error boundary: a crash keeps the shell and clears when the path changes. Moving to
+ * another page fades the new one in; moving within a page (another contract, a query change) does not.
+ */
 function PageOutlet() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -32,7 +35,9 @@ function PageOutlet() {
     <ErrorBoundary resetKey={pathname} fallback={(p) => <ErrorPanel {...p} scope="page" onHome={() => navigate('/')} />}>
       <Suspense fallback={<SkeletonRows rows={14} />}>
         <DevCrash at="page" />
-        <Outlet />
+        <div key={pathname.split('/')[1]} className="od-page-in h-full min-h-0">
+          <Outlet />
+        </div>
       </Suspense>
     </ErrorBoundary>
   );

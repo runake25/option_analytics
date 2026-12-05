@@ -38,6 +38,20 @@ export function expiryShort(code: string): string {
   return `${shortDate(d)} '${String(d.getUTCFullYear()).slice(2)}`;
 }
 
+/** "29 Nov" without the year, for chips and labels; the year shows only when it is not this one. */
+const chipDates = new Map<string, string>();
+export function chipDate(code: string): string {
+  const year = new Date().getUTCFullYear();
+  const key = `${code}|${year}`;
+  let out = chipDates.get(key);
+  if (out === undefined) {
+    const full = expiryShort(code);
+    out = parseExpiry(code)?.getUTCFullYear() === year ? full.replace(/ '\d\d$/, '') : full;
+    chipDates.set(key, out);
+  }
+  return out;
+}
+
 /**
  * The feed has no "missing" marker: a contract Deribit reports no 24h trades for arrives as 0 (the wire field has no
  * omitempty), the same as one that really traded nothing. A zero or absent volume is therefore treated as unknown.

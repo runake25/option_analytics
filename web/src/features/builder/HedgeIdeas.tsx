@@ -88,8 +88,8 @@ export function HedgeIdeas({ ideas, whole, spot, at, book, previewId, onPreview,
             return (
               <tr key={h.rec.id} className={cx('border-b border-line/60 align-top', on ? 'bg-warn/10' : 'hover:bg-raised/50')}>
                 <td className={cx('max-w-0 py-1 pr-1.5 pl-2.5', on && 'shadow-[inset_3px_0_0_var(--warn)]')}>
-                  <div className="flex items-center gap-1">
-                    <span className="truncate font-medium text-fg" title={h.rec.title}>
+                  <div className="flex items-start gap-1">
+                    <span className="line-clamp-2 min-w-0 font-medium text-fg" title={h.rec.title}>
                       {h.rec.title}
                     </span>
                     <InfoTip

@@ -226,8 +226,8 @@
 }
 
 /*
- * Motion. A desk tool moves only to show a change of state: the selection thumb follows the chosen item, More opens
- * to its height, the phone sheet slides up, and placeholders shimmer while data loads. Nothing flies, rolls or loops.
+ * Motion shows a change of state: a new page fades in, the selection thumb follows the chosen item, More opens to its
+ * height, the phone sheet slides up, new readings grow in, and placeholders shimmer while data loads. Nothing loops.
  */
 :root {
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
@@ -275,8 +275,37 @@
 .od-fade-in {
   animation: od-fade-in var(--dur-2) var(--ease-out);
 }
+/* A new page rises a few pixels as it fades in. No fill mode, so no transform stays behind to trap fixed children. */
+@keyframes od-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.od-page-in {
+  animation: od-page-in 240ms var(--ease-out);
+}
 .od-sheet-in {
   animation: od-sheet-in var(--dur-2) var(--ease-out);
+}
+/* A toast rises and settles; a leg added to the cart slides down into its row. Both play once, on mount. */
+@keyframes od-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+}
+.od-pop-in {
+  animation: od-pop-in 260ms var(--ease-out);
+}
+@keyframes od-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+.od-row-in {
+  animation: od-row-in 260ms var(--ease-out);
 }
 .od-skeleton {
   background: linear-gradient(90deg, var(--raised) 0%, color-mix(in oklab, var(--raised), var(--fg) 7%) 50%, var(--raised) 100%);
@@ -347,4 +376,16 @@
   padding: 8px 12px 4px;
   color: var(--faint);
   font-size: 11px;
+}
+
+/* System trend bars: a new reading grows up from the baseline; existing bars ease to a new scale. */
+@keyframes od-bar-in {
+  from {
+    transform: scaleY(0);
+  }
+}
+.od-bar {
+  transform-origin: bottom;
+  animation: od-bar-in 320ms var(--ease-out);
+  transition: height 320ms var(--ease-out);
 }

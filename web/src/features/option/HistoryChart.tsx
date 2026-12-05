@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { niceTicks } from '../builder/logic';
-import { Button, ChartTip, Chip, Empty, InfoTip, Panel, Pill } from '../../ui/primitives';
+import { Button, ChartTip, Chip, Empty, HIT_40, InfoTip, Panel, Pill } from '../../ui/primitives';
 import { cx } from '../../ui/util';
 import { COARSE, RANGES, RANGE_MINUTES, domainOf, fetchRange, timeTick, timeTicks, valueOf, type Point, type Range, type Series } from './history';
 import { IV_SD_FLOOR, RELIABLE_SAMPLES, band, statsLevel, windowStats, zOf, zText, type WindowStats } from './zscore';
@@ -54,6 +54,9 @@ function minSpan(series: Series, range: Range, level: number): number {
   const m = MIN_SPAN[series][range];
   return series === 'iv' ? m : Math.abs(level) * m;
 }
+
+/** Width of the right-hand column that holds the band labels (the widest, "mean", is about 27px). */
+const BAND_W = 32;
 
 const BAND_LABELS: Array<[number, string]> = [
   [2, '+2σ'],
@@ -135,7 +138,8 @@ function Plot({
   const la = axis(left);
   const ra = right ? axis(right) : null;
   const axisW = (a: ReturnType<typeof axis>) => (W < NARROW ? Math.min(AXIS_W, Math.ceil(Math.max(...a.ticks.map((v) => a.fmt(v).length)) * TICK_CHAR_W) + 10) : AXIS_W);
-  const M = { t: 10, r: ra ? axisW(ra) : 16, b: 24, l: axisW(la) };
+  // Band labels sit in their own column at the right edge, clear of the line, outside any right-axis ticks.
+  const M = { t: 10, r: (ra ? axisW(ra) : 16) + (stats ? BAND_W : 0), b: 24, l: axisW(la) };
   const iw = W - M.l - M.r;
   const ih = H - M.t - M.b;
   const x = (t: number) => M.l + ((t - t0) / (t1 - t0)) * iw;
@@ -225,7 +229,7 @@ function Plot({
               // drop a label that would crowd its inner neighbour (bands only a few px apart)
               if (k !== 0 && Math.abs(y(v) - y(v - Math.sign(k) * stats.sd)) < 11) return null;
               return (
-                <text key={k} x={M.l + 4} y={y(v) - 3} className="num chart-tick">
+                <text key={k} x={W - 2} y={y(v) + 4} textAnchor="end" className="num chart-tick">
                   {label}
                 </text>
               );
@@ -407,7 +411,7 @@ export default function HistoryChart({ name, tone, className }: { name: string; 
             disabled={loading || !available.has(r)}
             aria-label={`${r}, ${COARSE[r] ? 'hourly' : '1-minute'} samples`}
             onClick={() => setRange(r)}
-            className={cx('num h-5 rounded-[3px] px-1.5 text-[12px] disabled:opacity-35 coarse:min-h-[24px]', active === r ? 'bg-raised text-fg shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'text-muted hover:text-fg')}
+            className={cx('num h-5 rounded-[3px] px-1.5 text-[12px] disabled:opacity-35 coarse:min-h-[24px]', HIT_40, active === r ? 'bg-raised text-fg shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'text-muted hover:text-fg')}
           >
             {r}
           </button>

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { expiryLabel, int } from '../../lib/format';
+import { useMedia } from '../../lib/useMedia';
 import { usePrefs } from '../../store/workspace';
 import { Empty, InfoTip, Panel, Segmented } from '../../ui/primitives';
 import { useCellReadout, useScrollFade } from '../../ui/chart';
@@ -19,13 +20,18 @@ function ExtrapMark() {
   return <span aria-hidden="true" className="pointer-events-none absolute top-0 left-0 size-0 border-t-[8px] border-r-[8px] border-t-fg/70 border-r-transparent" />;
 }
 
-const GRID = `104px repeat(${COLS}, minmax(36px, 1fr))`;
+const ALL = Array.from({ length: COLS }, (_, j) => j);
+/** On a phone every other column, keeping ATM (odd), so the whole surface fits without scrolling sideways. */
+const PHONE = ALL.filter((j) => j % 2 === ATM_COL % 2);
 
 export function Heatmap({ slices, focus, onSelect, u }: { slices: Slice[]; focus: string | null; onSelect: (code: string) => void; u: string }) {
   const [mode, setMode] = useState<ColumnMode>('moneyness');
   const read = useCellReadout<[number, number]>();
   const scroller = useScrollFade<HTMLDivElement>();
   const dark = usePrefs().theme === 'dark';
+  const phone = useMedia('(max-width: 639px)');
+  const cols = phone ? PHONE : ALL;
+  const grid = `${phone ? '68px' : '104px'} repeat(${cols.length}, minmax(36px, 1fr))`;
   const { rows, lo, hi, loClipped, hiClipped } = useMemo(() => buildGrid(slices, mode), [slices, mode]);
   const focusRow = rows.find((r) => r.slice.expiry === focus) ?? rows[0];
 
@@ -64,19 +70,19 @@ export function Heatmap({ slices, focus, onSelect, u }: { slices: Slice[]; focus
       ) : (
         <div className="p-2.5">
           <div ref={scroller} className="od-fade-r overflow-x-auto pb-1">
-            <div ref={read.grid} role="table" aria-label={`${u} implied volatility surface`} className="min-w-[640px]">
-              <div role="row" className="grid gap-px pb-1" style={{ gridTemplateColumns: GRID }}>
+            <div ref={read.grid} role="table" aria-label={`${u} implied volatility surface`} className="sm:min-w-[640px]">
+              <div role="row" className="grid gap-px pb-1" style={{ gridTemplateColumns: grid }}>
                 <div role="columnheader" className={cx(PIN, 'bg-panel text-[11px] text-muted')}>
                   Expiry
                 </div>
-                {Array.from({ length: COLS }, (_, j) => (
+                {cols.map((j) => (
                   <div key={j} role="columnheader" className={cx('num text-center text-[11px]', j === ATM_COL ? 'font-semibold text-fg' : 'text-muted')}>
                     {j === ATM_COL && mode === 'moneyness' ? 'ATM' : header(j)}
                   </div>
                 ))}
               </div>
               {rows.map((r, i) => (
-                <div key={r.slice.expiry} role="row" className="grid gap-px" style={{ gridTemplateColumns: GRID }}>
+                <div key={r.slice.expiry} role="row" className="grid gap-px" style={{ gridTemplateColumns: grid }}>
                   <button
                     type="button"
                     role="rowheader"
@@ -85,9 +91,10 @@ export function Heatmap({ slices, focus, onSelect, u }: { slices: Slice[]; focus
                     className={cx(PIN, 'flex items-center justify-between gap-1 whitespace-nowrap rounded-[3px] px-1.5 text-left text-[12px] hover:bg-raised', r.slice.expiry === focus ? 'bg-raised text-fg ring-1 ring-accent' : 'bg-panel text-muted')}
                   >
                     <span>{expiryLabel(r.slice.expiry)}</span>
-                    <span className="num text-[11px] text-faint">{r.slice.days < 1 ? `${Math.max(1, Math.round(r.slice.days * 24))}h` : `${Math.round(r.slice.days)}d`}</span>
+                    <span className="num text-[11px] text-faint max-sm:hidden">{r.slice.days < 1 ? `${Math.max(1, Math.round(r.slice.days * 24))}h` : `${Math.round(r.slice.days)}d`}</span>
                   </button>
-                  {r.cells.map((c, j) => {
+                  {cols.map((j) => {
+                    const c = r.cells[j];
                     const t = unit(c.iv, lo, hi);
                     const light = dark && t < 0.72;
                     return (

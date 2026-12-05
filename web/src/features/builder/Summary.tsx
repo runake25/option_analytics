@@ -10,14 +10,14 @@ import { usd } from './logic';
 function Row({ label, hint, guide, children, tone }: { label: string; hint?: string; guide?: string; children: ReactNode; tone?: string }) {
   return (
     <div className="flex items-baseline justify-between gap-2 py-px">
-      <dt className="flex shrink-0 items-center gap-1 text-[12px] text-muted">
+      <dt className="flex shrink-0 items-center gap-1 text-[12px] whitespace-nowrap text-muted">
         <span>
           {label}
           {hint && <InfoTip text={hint} label={`About ${label}`} />}
         </span>
         {guide && <GuideLink anchor={guide} label={`How ${label.toLowerCase()} are computed`} />}
       </dt>
-      <dd className={cx('num text-right text-[13px]', tone)}>{children}</dd>
+      <dd className={cx('num text-right text-[13px] whitespace-nowrap', tone)}>{children}</dd>
     </div>
   );
 }
@@ -62,7 +62,7 @@ export function Summary({
   const gammaUsd = (greeks.gamma * spot * spot) / 100;
   return (
     <div className="@container flex flex-col gap-2.5 p-2.5">
-      <div className="grid grid-cols-2 gap-x-4 gap-y-2 @md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-x-4 gap-y-2 @xl:grid-cols-4">
         <Stat label="Max profit" value={analysis ? money(analysis.maxProfit, { sign: true }) : '—'} tone={analysis ? 'text-pos' : undefined} hint="Best P&L at the first expiry across all spot prices, net of fees." />
         <Stat
           label="Max loss"
@@ -103,7 +103,7 @@ export function Summary({
         />
         <Stat
           label={
-            <span className="flex items-center gap-1">
+            <span className="flex items-center gap-1 whitespace-nowrap">
               Implied PoP
               <GuideLink anchor="distribution" label="How the implied distribution is computed" />
             </span>
@@ -117,7 +117,7 @@ export function Summary({
           Measured at the first expiry, {expiryLabel(first.o.expiration)}; later legs valued at model price then.
         </p>
       )}
-      <div className="grid gap-x-5 gap-y-2 border-t border-line pt-2 @md:grid-cols-2">
+      <div className="grid gap-x-5 gap-y-2 border-t border-line pt-2 @xl:grid-cols-2">
         <Group title="Cost">
           <Row label="Net cost" hint="What the legs cost at their entry prices (the live quote for legs without one), before fees. Debit means you pay, credit means you receive.">
             {netCost >= 0 ? `Debit ${money(netCost)}` : `Credit ${money(-netCost)}`}

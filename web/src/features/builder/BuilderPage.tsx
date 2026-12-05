@@ -33,25 +33,12 @@ export default function BuilderPage() {
   return params.get('view') === 'books' ? <AllBooks bar={<AllBooksBar />} /> : <BookView />;
 }
 
-/** The bar of the All books view: the same view switch as the book bar, and a new book. */
+/** The bar of the All books view: the same view switch as the book bar. New book lives in the Books panel below. */
 function AllBooksBar() {
-  const createBook = useWorkspace((s) => s.createBook);
-  const [, setParams] = useSearchParams();
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-line bg-panel px-3 py-1.5">
       <BuilderViews />
       <Pill tone="accent" title="Nothing here is sent to an exchange.">Simulated</Pill>
-      <span className="ml-auto" />
-      <Button
-        size="sm"
-        onClick={() => {
-          createBook();
-          setParams({}, { replace: true });
-        }}
-        title="Start an empty book and open it"
-      >
-        + New book
-      </Button>
     </div>
   );
 }
