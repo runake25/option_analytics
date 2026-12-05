@@ -5,17 +5,13 @@ import (
 	"testing"
 )
 
-// Audit tests for the pricing seam. Each test is named after its finding in
-// .audit/findings-pricing.md and asserts the correct behaviour, so it fails
-// today and passes once the finding is fixed.
-
-// pricing-01: Params.Validate accepts these parameters and NewSlice returns a
+// Params.Validate accepts these parameters and NewSlice returns a
 // slice for them, yet Price returns values outside the model-free
 // no-arbitrage bounds max(F-K,0) <= C <= F and max(K-F,0) <= P <= K (negative
 // prices, prices above the forward). The truncation range from the cumulants
 // is so wide that exp(b) swamps the cosine series. Either NewSlice must refuse
 // such a (params, tau, config) triple or Price must stay inside the bounds.
-func TestAuditPricing01PriceWithinArbitrageBounds(t *testing.T) {
+func TestPriceStaysWithinArbitrageBounds(t *testing.T) {
 	cases := []struct {
 		name string
 		p    Params
@@ -30,6 +26,9 @@ func TestAuditPricing01PriceWithinArbitrageBounds(t *testing.T) {
 		s, err := NewSlice(c.p, c.tau, c.cfg)
 		if err != nil {
 			continue // refusing the triple is an acceptable fix
+		}
+		if len(s.w) <= c.cfg.N {
+			t.Errorf("%s: kept %d terms for a range of %.1f; the series needs more", c.name, len(s.w), s.b-s.a)
 		}
 		var worst float64
 		var worstK float64
@@ -57,10 +56,10 @@ func TestAuditPricing01PriceWithinArbitrageBounds(t *testing.T) {
 	}
 }
 
-// pricing-02: a NaN forward or strike gives NaN for a call but 0 for a put
+// a NaN forward or strike gives NaN for a call but 0 for a put
 // (the COS leg's comparisons are all false and the put is the direct leg), so
 // invalid input is silently priced as a worthless put.
-func TestAuditPricing02PriceNaNInputs(t *testing.T) {
+func TestPriceOfNaNInputsIsNaN(t *testing.T) {
 	p := Params{V0: 0.36, Kappa: 2, Theta: 0.4, Sigma: 0.8, Rho: -0.3, Lambda: 1, MuJ: -0.05, SigmaJ: 0.15}
 	s, err := NewSlice(p, 0.1, DefaultConfig())
 	if err != nil {
