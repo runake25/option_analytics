@@ -27,9 +27,9 @@ func newTestStore() *Store {
 func book() []deribit.BookSummary {
 	return []deribit.BookSummary{
 		{InstrumentName: callName, BidPrice: 0.0505, AskPrice: 0.055, MarkPrice: 0.0527, MarkIV: 67.22,
-			OpenInterest: 1234, VolumeUSD: 6864.74, UnderlyingPrice: 1831.35, UnderlyingIndex: "ETH-20NOV26",
-			EstimatedDeliveryPrice: 1830.0, CreationTimestamp: t0.UnixMilli()},
-		{InstrumentName: "ETH-20NOV26-9999-C", UnderlyingPrice: 1831.35, UnderlyingIndex: "ETH-20NOV26", EstimatedDeliveryPrice: 1830},
+			OpenInterest: 1234, VolumeUSD: 6864.74, UnderlyingPrice: 1831.35,
+			CreationTimestamp: t0.UnixMilli()},
+		{InstrumentName: "ETH-20NOV26-9999-C", UnderlyingPrice: 1831.35},
 	}
 }
 
@@ -53,31 +53,6 @@ func TestBookSummaryPopulatesDerivedFields(t *testing.T) {
 	}
 	if math.Abs(o.MarkPriceUSD-0.0527*1831.35) > 1e-9 {
 		t.Errorf("mark USD %v", o.MarkPriceUSD)
-	}
-}
-
-func TestMarkPriceUsesSpotTimesBasis(t *testing.T) {
-	s := newTestStore()
-	s.ApplyBookSummary(book())
-	s.Drain()
-
-	s.ApplyIndex("ETH", 1840, t0.UnixMilli())
-	s.ApplyMarkPrices("ETH", []MarkPrice{{InstrumentName: callName, MarkPrice: 0.056, IV: 0.70, Timestamp: t0.Add(time.Second).UnixMilli()}})
-
-	c := s.Drain()
-	if len(c.Options) != 1 || !c.IndexChanged {
-		t.Fatalf("drain: %d options, indexChanged=%v", len(c.Options), c.IndexChanged)
-	}
-	o := c.Options[0]
-	wantF := 1840 * (1831.35 / 1830.0)
-	if math.Abs(o.UnderlyingPrice-wantF) > 1e-9 {
-		t.Errorf("forward %.4f, want %.4f", o.UnderlyingPrice, wantF)
-	}
-	if o.MarkIV != 70 || o.OpenInterest != 1234 {
-		t.Errorf("mark update clobbered fields: iv %.2f oi %.0f", o.MarkIV, o.OpenInterest)
-	}
-	if c2 := s.Drain(); !c2.Empty() {
-		t.Errorf("second drain should be empty: %+v", c2)
 	}
 }
 
@@ -154,19 +129,6 @@ func TestTheoreticalMatchesMarkAtZeroRate(t *testing.T) {
 	}
 }
 
-func TestQuoteIVStableAcrossSpotTicks(t *testing.T) {
-	s := newTestStore()
-	s.ApplyBookSummary(book())
-	before, _ := s.GetOptions(context.Background(), "ETH", "call")
-	s.ApplyIndex("ETH", 1900, t0.UnixMilli())
-	s.ApplyMarkPrices("ETH", []MarkPrice{{InstrumentName: callName, MarkPrice: 0.07, IV: 0.70, Timestamp: t0.Add(time.Second).UnixMilli()}})
-	after, _ := s.GetOptions(context.Background(), "ETH", "call")
-	if before[0].BidIV != after[0].BidIV || before[0].AskIV != after[0].AskIV {
-		t.Errorf("bid/ask IV moved without a new quote: %.2f/%.2f -> %.2f/%.2f",
-			before[0].BidIV, before[0].AskIV, after[0].BidIV, after[0].AskIV)
-	}
-}
-
 func TestQuoteIVHiddenWhenVegaVanishes(t *testing.T) {
 	s := New()
 	now := time.Date(2026, 11, 20, 5, 0, 0, 0, time.UTC) // 3h before the 20NOV26 expiry
@@ -174,7 +136,7 @@ func TestQuoteIVHiddenWhenVegaVanishes(t *testing.T) {
 	s.SetUniverse([]string{"ETH-20NOV26-1500-C"})
 	s.ApplyBookSummary([]deribit.BookSummary{{
 		InstrumentName: "ETH-20NOV26-1500-C", BidPrice: 0.18, AskPrice: 0.19, MarkPrice: 0.1813, MarkIV: 90,
-		UnderlyingPrice: 1832, UnderlyingIndex: "ETH-20NOV26", EstimatedDeliveryPrice: 1832, CreationTimestamp: now.UnixMilli(),
+		UnderlyingPrice: 1832, CreationTimestamp: now.UnixMilli(),
 	}})
 	opts, _ := s.GetOptions(context.Background(), "", "")
 	if opts[0].BidIV != 0 || opts[0].AskIV != 0 {

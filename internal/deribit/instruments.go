@@ -230,21 +230,17 @@ func GetInstrumentNames(instruments []Instrument) []string {
 // BookSummary represents book summary data with volume information
 // Reference: https://docs.deribit.com/#public-get_book_summary_by_currency
 type BookSummary struct {
-	InstrumentName  string  `json:"instrument_name"`
-	VolumeUSD       float64 `json:"volume_usd"`    // 24h trading volume in USD
-	OpenInterest    float64 `json:"open_interest"` // In BTC/ETH units
-	BidPrice        float64 `json:"bid_price"`
-	AskPrice        float64 `json:"ask_price"`
-	MarkPrice       float64 `json:"mark_price"`
-	MarkIV          float64 `json:"mark_iv"`
-	LastPrice       float64 `json:"last_price"`
-	Volume          float64 `json:"volume"` // 24h volume in contracts
-	UnderlyingPrice float64 `json:"underlying_price"`
-	// UnderlyingIndex is the future (or synthetic) the option is priced off.
-	UnderlyingIndex string `json:"underlying_index"`
-	// EstimatedDeliveryPrice is the spot index at the time of the snapshot.
-	EstimatedDeliveryPrice float64 `json:"estimated_delivery_price"`
-	CreationTimestamp      int64   `json:"creation_timestamp"`
+	InstrumentName    string  `json:"instrument_name"`
+	VolumeUSD         float64 `json:"volume_usd"`    // 24h trading volume in USD
+	OpenInterest      float64 `json:"open_interest"` // In BTC/ETH units
+	BidPrice          float64 `json:"bid_price"`
+	AskPrice          float64 `json:"ask_price"`
+	MarkPrice         float64 `json:"mark_price"`
+	MarkIV            float64 `json:"mark_iv"`
+	LastPrice         float64 `json:"last_price"`
+	Volume            float64 `json:"volume"` // 24h volume in contracts
+	UnderlyingPrice   float64 `json:"underlying_price"`
+	CreationTimestamp int64   `json:"creation_timestamp"`
 }
 
 // GetBookSummaryResponse represents the book summary API response

@@ -27,24 +27,14 @@ const maxIVPerTick = 2.0
 // Deribit's option tick size, in coin (BTC and ETH options both quote to 0.0001).
 const priceTick = 0.0001
 
-// MarkPrice is one entry from Deribit's markprice.options.{index} channel.
-type MarkPrice struct {
-	InstrumentName string  `json:"instrument_name"`
-	MarkPrice      float64 `json:"mark_price"`
-	IV             float64 `json:"iv"` // decimal: 0.65 = 65%
-	Timestamp      int64   `json:"timestamp"`
-}
-
 type entry struct {
-	opt             types.OptionState
-	underlyingIndex string // future the option is priced off, e.g. "BTC-25DEC26"
+	opt types.OptionState
 }
 
 // Store is safe for concurrent use.
 type Store struct {
 	mu           sync.RWMutex
 	entries      map[string]*entry
-	basis        map[string]float64 // underlying index -> forward / spot index
 	index        map[string]float64 // "BTC" -> spot index price
 	dirty        map[string]struct{}
 	removed      map[string]struct{}
@@ -56,7 +46,6 @@ type Store struct {
 func New() *Store {
 	return &Store{
 		entries: make(map[string]*entry),
-		basis:   make(map[string]float64),
 		index:   make(map[string]float64),
 		dirty:   make(map[string]struct{}),
 		removed: make(map[string]struct{}),
@@ -133,22 +122,18 @@ func (s *Store) ApplyIndex(currency string, price float64, ts int64) {
 	s.mu.Unlock()
 }
 
-// ApplyBookSummary applies a full REST snapshot: quotes, open interest, volume,
-// and the forward basis for each expiry.
+// ApplyBookSummary applies a full REST snapshot: quotes, open interest, volume
+// and the forward of each option. Only the bootstrap load uses it.
 func (s *Store) ApplyBookSummary(rows []deribit.BookSummary) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range rows {
 		r := &rows[i]
-		if r.UnderlyingIndex != "" && r.UnderlyingPrice > 0 && r.EstimatedDeliveryPrice > 0 {
-			s.basis[r.UnderlyingIndex] = r.UnderlyingPrice / r.EstimatedDeliveryPrice
-		}
 		e, ok := s.entries[r.InstrumentName]
 		if !ok {
 			continue
 		}
 		o := &e.opt
-		e.underlyingIndex = r.UnderlyingIndex
 		o.BidPrice, o.AskPrice = r.BidPrice, r.AskPrice
 		o.OpenInterest, o.VolumeUSD = r.OpenInterest, r.VolumeUSD
 		if r.UnderlyingPrice > 0 {
@@ -166,8 +151,8 @@ func (s *Store) ApplyBookSummary(rows []deribit.BookSummary) {
 	}
 }
 
-// quoteIVLocked solves bid/ask IV against the forward and clock of the snapshot
-// that delivered the quotes, so spot ticks between polls do not move them.
+// quoteIVLocked solves bid/ask IV against the forward and clock of the update
+// that delivered the quotes, so spot ticks between updates do not move them.
 func (s *Store) quoteIVLocked(e *entry, forward float64) {
 	o := &e.opt
 	o.BidIV, o.AskIV = 0, 0
@@ -182,29 +167,6 @@ func (s *Store) quoteIVLocked(e *entry, forward float64) {
 	}
 	o.BidIV = compute.ImpliedVol(o.BidPrice*forward, forward, o.Strike, T, isCall) * 100
 	o.AskIV = compute.ImpliedVol(o.AskPrice*forward, forward, o.Strike, T, isCall) * 100
-}
-
-// ApplyMarkPrices applies a streaming mark/IV update. The forward is refreshed
-// from the live spot index times the last known basis for the option's expiry.
-func (s *Store) ApplyMarkPrices(currency string, items []MarkPrice) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	spot := s.index[currency]
-	for i := range items {
-		it := &items[i]
-		e, ok := s.entries[it.InstrumentName]
-		if !ok || it.MarkPrice <= 0 {
-			continue
-		}
-		o := &e.opt
-		o.MarkPrice, o.MarkIV = it.MarkPrice, it.IV*100
-		if b := s.basis[e.underlyingIndex]; b > 0 && spot > 0 {
-			o.UnderlyingPrice = spot * b
-		}
-		o.Timestamp = time.UnixMilli(it.Timestamp).UTC()
-		s.touchLocked(it.Timestamp)
-		s.recomputeLocked(e)
-	}
 }
 
 // PruneExpired drops instruments that have reached expiry.

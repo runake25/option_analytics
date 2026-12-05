@@ -1,13 +1,6 @@
 // Package feed ingests Deribit market data into the in-memory state store.
 //
-// Instead of one ticker channel per contract (~1,300 channels, hundreds of
-// messages per second), it uses two sources per currency:
-//
-//   - WebSocket: markprice.options.{ccy}_usd (mark price + IV for every option
-//     that changed, batched ~1/s) and deribit_price_index.{ccy}_usd (spot index).
-//   - REST: public/get_book_summary_by_currency every PollInterval for bid/ask,
-//     open interest, volume and the forward of each expiry.
-//
+// It subscribes to deribit_price_index.{ccy}_usd (spot index).
 // Greeks and bid/ask IV are derived locally with Black-76 (see compute.Black76Greeks).
 package feed
 
@@ -35,7 +28,6 @@ type Config struct {
 	Currencies        []string      // e.g. BTC, ETH
 	ExpiryMonths      int           // track expiries up to this many months out
 	MaxStrikeDistance float64       // keep strikes within this fraction of spot
-	PollInterval      time.Duration // REST book-summary cadence
 	UniverseRefresh   time.Duration // how often to re-list instruments
 }
 
@@ -49,7 +41,6 @@ type Feed struct {
 	messages   atomic.Uint64
 	reconnects atomic.Uint64
 	channels   atomic.Int64
-	lastPollMs atomic.Int64 // wall time of the last REST poll, including network
 }
 
 func New(cfg Config, store *state.Store, latency *metrics.LatencyTracker, freshness *metrics.FreshnessTracker) *Feed {
@@ -89,9 +80,9 @@ func (f *Feed) LoadUniverse() error {
 	return nil
 }
 
-// Run blocks until ctx is cancelled, keeping the stream, poller and universe fresh.
+// Run blocks until ctx is cancelled, keeping the stream and universe fresh.
 func (f *Feed) Run(ctx context.Context) {
-	go f.every(ctx, f.cfg.PollInterval, f.pollBooks)
+	go f.every(ctx, time.Minute, func(context.Context) { f.store.PruneExpired() })
 	go f.every(ctx, f.cfg.UniverseRefresh, func(context.Context) {
 		if err := f.LoadUniverse(); err != nil {
 			logger.Log.Warn("Universe refresh failed", zap.Error(err))
@@ -111,20 +102,6 @@ func (f *Feed) every(ctx context.Context, d time.Duration, fn func(context.Conte
 			fn(ctx)
 		}
 	}
-}
-
-func (f *Feed) pollBooks(context.Context) {
-	for _, ccy := range f.cfg.Currencies {
-		start := time.Now()
-		rows, err := deribit.GetBookSummaryByCurrency(ccy, "option")
-		if err != nil {
-			logger.Log.Warn("Book summary poll failed", zap.String("currency", ccy), zap.Error(err))
-			continue
-		}
-		f.store.ApplyBookSummary(rows)
-		f.lastPollMs.Store(time.Since(start).Milliseconds())
-	}
-	f.store.PruneExpired()
 }
 
 func (f *Feed) streamForever(ctx context.Context) {
@@ -183,7 +160,7 @@ func (f *Feed) stream(ctx context.Context) error {
 	var channels []string
 	for _, ccy := range f.cfg.Currencies {
 		idx := strings.ToLower(ccy) + "_usd"
-		channels = append(channels, "markprice.options."+idx, "deribit_price_index."+idx)
+		channels = append(channels, "deribit_price_index."+idx)
 	}
 	// Deribit sends a test_request every interval; answering it keeps the session open.
 	if err := send(conn, 1, "public/set_heartbeat", map[string]any{"interval": 15}); err != nil {
@@ -225,15 +202,6 @@ func (f *Feed) stream(ctx context.Context) error {
 func (f *Feed) handle(channel string, data json.RawMessage) {
 	ccy := currencyOf(channel)
 	switch {
-	case strings.HasPrefix(channel, "markprice.options."):
-		var items []state.MarkPrice
-		if err := json.Unmarshal(data, &items); err != nil {
-			return
-		}
-		f.store.ApplyMarkPrices(ccy, items)
-		if len(items) > 0 {
-			f.freshness.Record(items[0].Timestamp)
-		}
 	case strings.HasPrefix(channel, "deribit_price_index."):
 		var d indexData
 		if err := json.Unmarshal(data, &d); err != nil {
@@ -243,7 +211,7 @@ func (f *Feed) handle(channel string, data json.RawMessage) {
 	}
 }
 
-// currencyOf maps "markprice.options.btc_usd" to "BTC".
+// currencyOf maps "deribit_price_index.btc_usd" to "BTC".
 func currencyOf(channel string) string {
 	idx := channel[strings.LastIndexByte(channel, '.')+1:]
 	ccy, _, _ := strings.Cut(idx, "_")
@@ -273,8 +241,6 @@ func (f *Feed) Status() map[string]any {
 		"tracked":          tracked,
 		"priced":           priced,
 		"data_age_seconds": age,
-		"poll_interval_s":  f.cfg.PollInterval.Seconds(),
-		"last_poll_ms":     f.lastPollMs.Load(),
 	}
 }
 

@@ -47,14 +47,12 @@ func main() {
 		Currencies:        envList("CURRENCIES", "BTC,ETH"),
 		ExpiryMonths:      envInt("EXPIRY_MONTHS", 6),
 		MaxStrikeDistance: envFloat("MAX_STRIKE_DISTANCE", 0.4),
-		PollInterval:      envDuration("POLL_INTERVAL", 10*time.Second),
 		UniverseRefresh:   envDuration("UNIVERSE_REFRESH", time.Hour),
 	}
 	publishInterval := envDuration("PUBLISH_INTERVAL", time.Second)
 	persistInterval := envDuration("PERSIST_INTERVAL", time.Minute)
 	logger.Log.Info("Starting Crypto Options Analytics Platform",
 		zap.Strings("currencies", cfg.Currencies),
-		zap.Duration("poll_interval", cfg.PollInterval),
 		zap.Duration("publish_interval", publishInterval),
 		zap.Duration("persist_interval", persistInterval))
 
