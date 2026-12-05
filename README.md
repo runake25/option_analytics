@@ -268,6 +268,7 @@ The backend reads its configuration from the environment; `.env.example` is the 
 | Variable | Default | Meaning |
 |---|---|---|
 | `TIMESCALEDB_URL` | unset | Postgres URL; unset disables history |
+| `TIMESCALEDB_CONNECT_WAIT` | `60s` | How long the backend retries the first database connect before running without history |
 | `CURRENCIES` | `BTC,ETH` | Underlyings to track |
 | `EXPIRY_MONTHS`, `MAX_STRIKE_DISTANCE` | `6`, `0.4` | Universe: expiries out to N months, strikes within ±40% of spot |
 | `POLL_INTERVAL` | `10s` | REST snapshot for quotes, volume and OI |
@@ -314,7 +315,8 @@ internal/websocket   /ws hub: snapshot on connect, then diffs
 internal/database    TimescaleDB pool and persistence worker
 internal/metrics     latency percentiles, freshness, runtime stats
 internal/api         REST handlers, including /api/model
-scripts/             SQL schema, retention and aggregates; server setup and TLS scripts
+scripts/             SQL schema, retention and aggregates (history: 2 d raw, 30 d 1-min, 365 d 15-min and hourly);
+                     migrations/ for databases created before a change; server setup and TLS scripts
 mcp/                 read-only MCP server: live surface and strategy pricing for AI clients
 web/src/features/    one folder per page (chain, option, builder, vol, system, guide, settings)
 web/src/lib, vol/, position/, hedge/   option maths, SVI, payoff and hedge engines in TypeScript

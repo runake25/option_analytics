@@ -22,11 +22,10 @@ func TestLatencyPercentilesOverTheHeldWindow(t *testing.T) {
 	}
 }
 
-func TestFreshnessSkipsBadTimestamps(t *testing.T) {
+func TestFreshnessSkipsFutureTimestamps(t *testing.T) {
 	tr := NewFreshnessTracker(100)
 	now := time.Now()
-	tr.Record(now.Add(time.Minute).UnixMilli())  // future
-	tr.Record(now.Add(-time.Minute).UnixMilli()) // over 10 s old
+	tr.Record(now.Add(time.Minute).UnixMilli()) // ahead of our clock: skew, not a measurement
 	if got := tr.GetMetrics().Count; got != 0 {
 		t.Fatalf("bad timestamps were recorded: %d", got)
 	}

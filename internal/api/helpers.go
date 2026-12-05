@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"math"
 	"net/http"
 	"time"
 
@@ -53,12 +54,35 @@ func EstimateDataPoints(start, end time.Time, bucketInterval string) int {
 	return estimated
 }
 
+// WriteJSONError writes {"error": msg} with a JSON content type. Use it instead of http.Error, which
+// forces text/plain, and never put a driver error or raw caller input in a hand-built string.
+func WriteJSONError(w http.ResponseWriter, status int, msg string) {
+	body, _ := sonic.Marshal(map[string]string{"error": msg})
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	w.Write(body)
+}
+
+func finiteOrZero(p *float64) float64 {
+	if p == nil || math.IsNaN(*p) || math.IsInf(*p, 0) {
+		return 0
+	}
+	return *p
+}
+
+func finiteOrNil(p *float64) *float64 {
+	if p == nil || math.IsNaN(*p) || math.IsInf(*p, 0) {
+		return nil
+	}
+	return p
+}
+
 // WriteJSONResponse safely encodes JSON to buffer before sending
 // This prevents "headers already sent" errors
 func WriteJSONResponse(w http.ResponseWriter, statusCode int, data interface{}) error {
 	var buf bytes.Buffer
 	if err := sonic.ConfigDefault.NewEncoder(&buf).Encode(data); err != nil {
-		http.Error(w, `{"error":"failed to encode response"}`, http.StatusInternalServerError)
+		WriteJSONError(w, http.StatusInternalServerError, "failed to encode response")
 		return err
 	}
 

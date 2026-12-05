@@ -183,7 +183,10 @@ func TestExpirationTimeParsing(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.expiration, func(t *testing.T) {
-			got := parseExpirationTime(tt.expiration)
+			got, err := parseExpirationTime(tt.expiration)
+			if err != nil {
+				t.Fatalf("parseExpirationTime(%q): %v", tt.expiration, err)
+			}
 			if got.Year() != tt.wantYear {
 				t.Errorf("Year = %v, want %v", got.Year(), tt.wantYear)
 			}

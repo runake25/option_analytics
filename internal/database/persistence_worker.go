@@ -36,6 +36,9 @@ type OptionSource interface {
 	GetOptions(ctx context.Context, underlying, optionType string) ([]*types.OptionState, error)
 }
 
+// defaultPersistInterval replaces a non-positive interval.
+const defaultPersistInterval = time.Minute
+
 // PersistenceWorker snapshots the live chain into TimescaleDB on a fixed interval.
 type PersistenceWorker struct {
 	optionCache OptionSource
@@ -53,6 +56,10 @@ type PersistenceWorker struct {
 // NewPersistenceWorker creates a new persistence worker
 func NewPersistenceWorker(optionCache OptionSource, db *TimescaleDB, interval time.Duration) *PersistenceWorker {
 	ctx, cancel := context.WithCancel(context.Background())
+	if interval <= 0 {
+		// time.NewTicker panics on a non-positive interval, inside the worker goroutine.
+		interval = defaultPersistInterval
+	}
 
 	return &PersistenceWorker{
 		optionCache: optionCache,
@@ -119,6 +126,11 @@ func (w *PersistenceWorker) persistSnapshot() error {
 	ticks := make([]TickData, 0, len(options))
 
 	for _, opt := range options {
+		// A forward of 0 means the basis is not known yet: history averages mark_price * underlying_price,
+		// so such a row would contribute 0 USD to its bucket. It is not an observation.
+		if !(opt.UnderlyingPrice > 0) {
+			continue
+		}
 		tick := TickData{
 			Time:            snapshotTime, // Use current snapshot time
 			InstrumentName:  opt.InstrumentName,
@@ -138,16 +150,19 @@ func (w *PersistenceWorker) persistSnapshot() error {
 		ticks = append(ticks, tick)
 	}
 
+	if len(ticks) == 0 {
+		return nil
+	}
+
 	// 3. Write directly to database (single transaction)
-	atomic.AddUint64(&w.snapshotsWritten, 1)
 	// Result: 200 options × 2 writes/min = 6.6 writes/sec (vs 200/sec before)
 	if err := w.insertBatch(ctx, ticks); err != nil {
 		return fmt.Errorf("failed to insert batch: %w", err)
 	}
 
-	atomic.AddUint64(&w.snapshotsWritten, uint64(len(options)))
+	atomic.AddUint64(&w.snapshotsWritten, 1)
 
-	log.Printf("[PersistenceWorker] Persisted %d options to TimescaleDB\n", len(options))
+	log.Printf("[PersistenceWorker] Persisted %d options to TimescaleDB\n", len(ticks))
 
 	return nil
 }

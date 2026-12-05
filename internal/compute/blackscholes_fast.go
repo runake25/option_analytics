@@ -44,12 +44,16 @@ func (t *BSLookupTable) init() {
 // Linear interpolation keeps the error near 0.005%.
 // Cost: +5ns (10ns → 15ns), still 6x faster than math.Erf
 func (t *BSLookupTable) Lookup(x float64) float64 {
-	// Clamp to table range
+	if math.IsNaN(x) {
+		return x
+	}
+	// Outside the table use the complementary error function: it keeps the tails exact (N(-5) = 2.9e-7,
+	// N(-6) = 9.9e-10), where a clamp to 0 or 1 loses the whole value of a deep out-of-the-money leg.
 	if x <= t.min {
-		return 0.0
+		return 0.5 * math.Erfc(-x/math.Sqrt2)
 	}
 	if x >= t.max {
-		return 1.0
+		return 1 - 0.5*math.Erfc(x/math.Sqrt2)
 	}
 
 	// Compute exact position in table

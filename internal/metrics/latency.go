@@ -117,17 +117,23 @@ type FreshnessTracker struct {
 }
 
 func NewFreshnessTracker(maxSamples int) *FreshnessTracker {
-	return &FreshnessTracker{ring: newRing(max(100, min(maxSamples, 10000))), lastUpdate: time.Now()}
+	return &FreshnessTracker{ring: newRing(max(100, min(maxSamples, 10000)))}
 }
 
-// Record takes Deribit's millisecond timestamp. Negative gaps and gaps over
-// 10 s are bad timestamps and are skipped.
+// maxRecordedLatency caps one sample, so a bogus timestamp (0, or a unit
+// mix-up) cannot dominate the mean.
+const maxRecordedLatency = time.Hour
+
+// Record takes Deribit's millisecond timestamp. A timestamp ahead of our clock
+// is skew and is skipped. A feed that is far behind is exactly what this gauge
+// must show, so late samples are kept (capped).
 func (t *FreshnessTracker) Record(exchangeMs int64) {
 	now := time.Now()
 	d := now.Sub(time.UnixMilli(exchangeMs))
-	if d < 0 || d > 10*time.Second {
+	if d < 0 {
 		return
 	}
+	d = min(d, maxRecordedLatency)
 	t.mu.Lock()
 	t.lastUpdate = now
 	t.mu.Unlock()
@@ -137,7 +143,10 @@ func (t *FreshnessTracker) Record(exchangeMs int64) {
 func (t *FreshnessTracker) GetMetrics() DataFreshnessMetrics {
 	s, mean := t.sorted()
 	t.mu.Lock()
-	last := t.lastUpdate.UnixMilli()
+	var last int64 // stays 0 until a sample arrives, so an idle tracker does not look fresh
+	if !t.lastUpdate.IsZero() {
+		last = t.lastUpdate.UnixMilli()
+	}
 	t.mu.Unlock()
 	if len(s) == 0 {
 		return DataFreshnessMetrics{LastUpdateMs: last}

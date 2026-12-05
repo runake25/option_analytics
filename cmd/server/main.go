@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"math"
 	"net/http"
 	"net/http/pprof"
 	"os"
@@ -60,8 +61,9 @@ func main() {
 		zap.Duration("publish_interval", publishInterval),
 		zap.Duration("persist_interval", persistInterval))
 
-	// --- Optional dependency ---------------------------------------------------
-	timescaleDB, err := database.NewTimescaleDB()
+	// --- Optional dependency --------------------------------------------------
+	// Retry for a bounded time: the database container may still be running its first-boot init.
+	timescaleDB, err := database.ConnectWithRetry(context.Background(), envDuration("TIMESCALEDB_CONNECT_WAIT", 15*time.Second))
 	if err != nil {
 		logger.Log.Warn("TimescaleDB unavailable, history disabled", zap.Error(err))
 		timescaleDB = nil
@@ -161,7 +163,8 @@ func main() {
 	// Live data changes every publish interval, but a full /api/options is ~760 KB
 	// to encode, so REST responses are cached for a fixed second.
 	router.Use(api.CacheMiddleware(api.NewResponseCache(restCacheTTL)))
-	router.Use(api.CORSMiddleware)
+	// CORS wraps the whole router rather than router.Use: mux runs Use middleware only for a matched
+	// route, and every route is GET-only, so a preflight OPTIONS would get 405 without CORS headers.
 
 	if os.Getenv("ENABLE_PPROF") == "true" {
 		logger.Log.Warn("pprof enabled on /debug/pprof/ — do not expose publicly")
@@ -171,7 +174,7 @@ func main() {
 		router.PathPrefix("/debug/pprof/").HandlerFunc(pprof.Index)
 	}
 
-	httpServer := &http.Server{Addr: envOr("HTTP_ADDR", ":8080"), Handler: router, ReadHeaderTimeout: 10 * time.Second}
+	httpServer := &http.Server{Addr: envOr("HTTP_ADDR", ":8080"), Handler: api.CORSMiddleware(router), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		logger.Log.Info("HTTP server listening", zap.String("addr", httpServer.Addr))
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -210,7 +213,7 @@ func envInt(key string, def int) int {
 }
 
 func envFloat(key string, def float64) float64 {
-	if v, err := strconv.ParseFloat(os.Getenv(key), 64); err == nil {
+	if v, err := strconv.ParseFloat(os.Getenv(key), 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
 		return v
 	}
 	return def

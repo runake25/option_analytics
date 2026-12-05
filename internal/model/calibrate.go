@@ -6,6 +6,7 @@ package model
 
 import (
 	"context"
+	"errors"
 	"log"
 	"math"
 	"os"
@@ -185,7 +186,9 @@ func (c *Calibrator) Calibrate(ctx context.Context, underlying string) (*Result,
 	}
 	obj := func(u []float64) float64 { return c.loss(fromUnit(u), groups, fitPts) }
 	best, bestF := x0, obj(x0)
+	optimised := false
 	for restart := 0; restart < 5 && time.Now().Before(deadline) && ctx.Err() == nil; restart++ {
+		optimised = true
 		x, f, _ := nelderMead(obj, best, step, deadline, 1<<30)
 		improved := bestF - f
 		if f < bestF {
@@ -195,6 +198,14 @@ func (c *Calibrator) Calibrate(ctx context.Context, underlying string) (*Result,
 			break
 		}
 		step = math.Max(step/2, 0.02)
+	}
+	if !optimised {
+		// No optimiser step ran (context or time budget already spent): the start vector was never fitted,
+		// so publishing it would show a guess as a calibration, and a warm start would re-date old parameters.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return nil, errors.New("calibration budget spent before the optimiser ran")
 	}
 	params := fromUnit(best)
 	c.warm[underlying] = params
@@ -277,7 +288,30 @@ func (c *Calibrator) buildSet(opts []*types.OptionState) ([]group, []point) {
 		}
 		pts = append(pts, point{F: o.UnderlyingPrice, K: o.Strike, tau: groups[g].tau, isCall: isCall, iv: o.MarkIV / 100, w: vega, grp: g})
 	}
-	return groups, pts
+	return dropEmptyGroups(groups, pts)
+}
+
+// dropEmptyGroups removes expiries that kept no point (quoted only in the money, or zero vega) and renumbers
+// the points. Such a group would still count toward the two-expiry minimum and cost a COS slice per loss call.
+func dropEmptyGroups(groups []group, pts []point) ([]group, []point) {
+	newIdx := make([]int, len(groups))
+	for i := range newIdx {
+		newIdx[i] = -1
+	}
+	for _, p := range pts {
+		newIdx[p.grp] = 0
+	}
+	kept := groups[:0:0]
+	for i, g := range groups {
+		if newIdx[i] == 0 {
+			newIdx[i] = len(kept)
+			kept = append(kept, g)
+		}
+	}
+	for i := range pts {
+		pts[i].grp = newIdx[pts[i].grp]
+	}
+	return kept, pts
 }
 
 func (c *Calibrator) usable(o *types.OptionState) bool {
