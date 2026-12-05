@@ -545,7 +545,8 @@ export function MarketsPage() {
           ]}
         />
       )}
-      <span className="ml-auto" />
+      {/* On a phone the switches fill the first row, so the list links start the second on the left. */}
+      {!isMobile && <span className="ml-auto" />}
       {view === 'chain' && !isMobile && <ColumnsPopover hidden={hiddenColumns} />}
       {view === 'chain' && !isMobile && (
         <Button size="sm" variant="ghost" aria-pressed={smileOpen} onClick={() => setSmileOpen(!smileOpen)} title={smileOpen ? 'Hide the smile' : 'Show this expiry’s smile beside the chain'} className="aria-pressed:text-accent">
@@ -556,7 +557,7 @@ export function MarketsPage() {
       {view === 'chain' && !isMobile && <span aria-hidden="true" className="mx-1 h-4 w-px bg-line" />}
       <ViewLinks view={view} onChange={setView} watchCount={watchlist.length} />
       {isMobile && hasLegs && (
-        <Button size="sm" variant="primary" className="coarse:h-[40px]" data-book-chip aria-haspopup="dialog" onClick={() => setSheetOpen(true)} title="The simulated book: nothing is sent to Deribit">
+        <Button size="sm" variant="primary" className="ml-auto coarse:h-[40px]" data-book-chip aria-haspopup="dialog" onClick={() => setSheetOpen(true)} title="The simulated book: nothing is sent to Deribit">
           Sim book ({book.legs.length})
         </Button>
       )}
