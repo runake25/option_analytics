@@ -34,7 +34,8 @@ const (
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
-	// permessage-deflate: batches are repetitive JSON and compress ~5-8x.
+	// permessage-deflate: batches are repetitive JSON and compress ~5-8x. Every
+	// message goes out as a PreparedMessage, so it is compressed once for all clients.
 	EnableCompression: true,
 	CheckOrigin: func(r *http.Request) bool {
 		// Allow all origins for development
@@ -66,12 +67,14 @@ type WSServer struct {
 	resyncs atomic.Uint64 // snapshots served on client request
 }
 
-// snapshotCache holds the marshalled snapshot for one batch position so clients
-// connecting within the same publish interval share a single marshal.
+// snapshotCache holds the prepared snapshot for one batch position so clients
+// connecting within the same publish interval share a single marshal and a
+// single compression.
 type snapshotCache struct {
 	seq   uint64
 	epoch int64
-	data  []byte
+	msg   *websocket.PreparedMessage
+	size  int // uncompressed bytes
 	count int
 }
 
@@ -84,7 +87,7 @@ type OptionCacheReader interface {
 // WSClient represents a connected WebSocket client
 type WSClient struct {
 	conn       *websocket.Conn
-	send       chan []byte
+	send       chan *websocket.PreparedMessage
 	server     *WSServer
 	closeOnce  sync.Once
 	closedChan chan struct{}
@@ -105,7 +108,7 @@ type WSClient struct {
 //
 // The send channel is never closed, so a concurrent unregister cannot make this
 // panic with "send on closed channel"; closedChan is the sole shutdown signal.
-func (c *WSClient) enqueue(data []byte) bool {
+func (c *WSClient) enqueue(data *websocket.PreparedMessage) bool {
 	select {
 	case <-c.closedChan:
 		return false
@@ -216,6 +219,12 @@ func (s *WSServer) run() {
 
 		case message := <-s.broadcast:
 			s.trackPosition(message)
+			// Frame and compress the batch once; every client queues the same value.
+			prepared, err := websocket.NewPreparedMessage(websocket.TextMessage, message)
+			if err != nil {
+				log.Printf("[WSServer] Failed to prepare broadcast: %v", err)
+				continue
+			}
 			// Snapshot clients under read lock to avoid holding lock during iteration
 			s.clientsMu.RLock()
 			clients := make([]*WSClient, 0, len(s.clients))
@@ -228,7 +237,7 @@ func (s *WSServer) run() {
 			// client's queue is full the oldest message is dropped, so one slow
 			// browser can neither stall the hub nor lose its connection.
 			for _, client := range clients {
-				client.enqueue(message)
+				client.enqueue(prepared)
 			}
 		}
 	}
@@ -343,7 +352,7 @@ func (s *WSServer) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	client := &WSClient{
 		conn:       conn,
-		send:       make(chan []byte, 32), // ~30s of one-per-second batches
+		send:       make(chan *websocket.PreparedMessage, 128), // ~13s of 100ms batches
 		server:     s,
 		closedChan: make(chan struct{}),
 		ctx:        ctx,
@@ -379,15 +388,15 @@ func (s *WSServer) trackPosition(message []byte) {
 	s.lastSeq, s.lastEpoch = h.Seq, h.Epoch
 }
 
-// buildSnapshot returns the marshalled snapshot for the current batch position
-// (nil when there is nothing to send). It runs on the hub goroutine.
+// buildSnapshot returns the prepared snapshot for the current batch position
+// (ok is false when there is nothing to send). It runs on the hub goroutine.
 //
 // The store is always at or ahead of the last broadcast batch, so the snapshot
 // reflects at least everything up to lastSeq and every batch queued after it
 // has a higher seq: the client can apply the snapshot and then those batches.
-func (s *WSServer) buildSnapshot() ([]byte, int) {
-	if s.lastSeq > 0 && s.snapCache.seq == s.lastSeq && s.snapCache.epoch == s.lastEpoch && s.snapCache.data != nil {
-		return s.snapCache.data, s.snapCache.count
+func (s *WSServer) buildSnapshot() (snap snapshotCache, ok bool) {
+	if s.lastSeq > 0 && s.snapCache.seq == s.lastSeq && s.snapCache.epoch == s.lastEpoch && s.snapCache.msg != nil {
+		return s.snapCache, true
 	}
 
 	var options []*types.OptionState
@@ -402,7 +411,7 @@ func (s *WSServer) buildSnapshot() ([]byte, int) {
 	}
 	if len(options) == 0 {
 		log.Println("[WSServer] WARNING: No options available for snapshot - client will see empty table!")
-		return nil, 0
+		return snapshotCache{}, false
 	}
 
 	data, err := sonic.Marshal(map[string]interface{}{
@@ -416,14 +425,20 @@ func (s *WSServer) buildSnapshot() ([]byte, int) {
 	})
 	if err != nil {
 		log.Printf("[WSServer] Failed to marshal snapshot: %v", err)
-		return nil, 0
+		return snapshotCache{}, false
 	}
+	msg, err := websocket.NewPreparedMessage(websocket.TextMessage, data)
+	if err != nil {
+		log.Printf("[WSServer] Failed to prepare snapshot: %v", err)
+		return snapshotCache{}, false
+	}
+	snap = snapshotCache{seq: s.lastSeq, epoch: s.lastEpoch, msg: msg, size: len(data), count: len(options)}
 	// Before the first batch there is no position to key on, and the store is
 	// still filling, so don't reuse that snapshot.
 	if s.lastSeq > 0 {
-		s.snapCache = snapshotCache{seq: s.lastSeq, epoch: s.lastEpoch, data: data, count: len(options)}
+		s.snapCache = snap
 	}
-	return data, len(options)
+	return snap, true
 }
 
 // sendSnapshot queues a snapshot for one client and reports whether it was
@@ -437,18 +452,18 @@ func (s *WSServer) sendSnapshot(client *WSClient) bool {
 		return false
 	}
 
-	data, count := s.buildSnapshot()
-	if data == nil {
+	snap, ok := s.buildSnapshot()
+	if !ok {
 		return false
 	}
 
 	// enqueue is non-blocking and evicts the oldest queued message when needed,
 	// so this only fails if the client has already gone away.
-	if !client.enqueue(data) {
+	if !client.enqueue(snap.msg) {
 		log.Println("[WSServer] Client closed before snapshot could be sent")
 		return false
 	}
-	log.Printf("[WSServer] Queued snapshot (%d options, %d bytes, seq %d) for client", count, len(data), s.lastSeq)
+	log.Printf("[WSServer] Queued snapshot (%d options, %d bytes, seq %d) for client", snap.count, snap.size, s.lastSeq)
 	return true
 }
 
@@ -529,28 +544,9 @@ func (c *WSClient) writePump() {
 			// Context cancelled, client disconnecting
 			return
 
-		case message, ok := <-c.send:
+		case message := <-c.send:
 			c.conn.SetWriteDeadline(time.Now().Add(writeWait))
-			if !ok {
-				// Channel closed
-				c.conn.WriteMessage(websocket.CloseMessage, []byte{})
-				return
-			}
-
-			w, err := c.conn.NextWriter(websocket.TextMessage)
-			if err != nil {
-				return
-			}
-			w.Write(message)
-
-			// Add queued messages to current message
-			n := len(c.send)
-			for i := 0; i < n; i++ {
-				w.Write([]byte{'\n'})
-				w.Write(<-c.send)
-			}
-
-			if err := w.Close(); err != nil {
+			if err := c.conn.WritePreparedMessage(message); err != nil {
 				return
 			}
 
