@@ -268,7 +268,6 @@ The backend reads its configuration from the environment; `.env.example` is the 
 | Variable | Default | Meaning |
 |---|---|---|
 | `TIMESCALEDB_URL` | unset | Postgres URL; unset disables history |
-| `TIMESCALEDB_CONNECT_WAIT` | `60s` | How long the backend retries the first database connect before running without history |
 | `CURRENCIES` | `BTC,ETH` | Underlyings to track |
 | `EXPIRY_MONTHS`, `MAX_STRIKE_DISTANCE` | `6`, `0.4` | Universe: expiries out to N months, strikes within ±40% of spot |
 | `POLL_INTERVAL` | `10s` | REST snapshot for quotes, volume and OI |
