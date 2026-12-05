@@ -63,7 +63,8 @@ func main() {
 		zap.Duration("persist_interval", persistInterval))
 
 	// --- Optional dependencies -------------------------------------------------
-	timescaleDB, err := database.NewTimescaleDB()
+	// Retry for a bounded time: the database container may still be running its first-boot init.
+	timescaleDB, err := database.ConnectWithRetry(context.Background(), envDuration("TIMESCALEDB_CONNECT_WAIT", 60*time.Second))
 	if err != nil {
 		logger.Log.Warn("TimescaleDB unavailable, history disabled", zap.Error(err))
 		timescaleDB = nil

@@ -12,7 +12,7 @@ CREATE EXTENSION IF NOT EXISTS timescaledb;
 -- 1. option_ticks - Raw tick data (30-second sampling)
 -- ============================================================================
 -- Stores market-observable data only (NO computed fields)
--- Retention: 4 hours | Compression: After 1 hour | Storage: ~100 MB
+-- Retention: 2 days | Compression: After 1 hour
 -- ============================================================================
 
 CREATE TABLE IF NOT EXISTS option_ticks (

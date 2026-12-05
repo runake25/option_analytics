@@ -95,7 +95,7 @@ func historyCacheTTL(step time.Duration) time.Duration {
 }
 
 // historySources maps each whitelisted timeframe to a relation whose retention covers it.
-// option_ticks keeps 4h, option_1min 4h, option_15min 3d, option_1hour 10d.
+// option_ticks keeps 2d, option_1min 30d, option_15min 365d, option_1hour 365d (scripts/02, 03).
 var historySources = map[string]historySource{
 	"15m": {"option_ticks", "time", "30 seconds", 30 * time.Second},
 	"1h":  {"option_ticks", "time", "1 minute", time.Minute},

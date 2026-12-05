@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -9,6 +10,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// ErrNotConfigured marks a connection failure that waiting cannot fix: the URL is unset or malformed.
+var ErrNotConfigured = errors.New("timescaledb not configured")
 
 // TimescaleDB manages the connection pool to TimescaleDB
 type TimescaleDB struct {
@@ -20,13 +24,13 @@ func NewTimescaleDB() (*TimescaleDB, error) {
 	// Get database URL from environment
 	dbURL := os.Getenv("TIMESCALEDB_URL")
 	if dbURL == "" {
-		return nil, fmt.Errorf("TIMESCALEDB_URL environment variable not set")
+		return nil, fmt.Errorf("%w: TIMESCALEDB_URL environment variable not set", ErrNotConfigured)
 	}
 
 	// Parse connection config
 	config, err := pgxpool.ParseConfig(dbURL)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse database URL: %w", err)
+		return nil, fmt.Errorf("%w: failed to parse database URL: %v", ErrNotConfigured, err)
 	}
 
 	// Configure connection pool
@@ -61,6 +65,44 @@ func NewTimescaleDB() (*TimescaleDB, error) {
 	db.LogPoolStats()
 
 	return db, nil
+}
+
+// ConnectWithRetry connects like NewTimescaleDB but keeps trying with exponential backoff (1 s, doubling,
+// capped at 10 s) for up to maxWait. The container healthcheck can pass while Postgres is still running its
+// first-boot init scripts on a unix socket with TCP closed, so one failed attempt at backend start does not
+// mean the database is absent. A missing or malformed URL is returned at once.
+func ConnectWithRetry(ctx context.Context, maxWait time.Duration) (*TimescaleDB, error) {
+	return retryConnect(ctx, maxWait, time.Second, NewTimescaleDB)
+}
+
+func retryConnect(ctx context.Context, maxWait, firstDelay time.Duration, connect func() (*TimescaleDB, error)) (*TimescaleDB, error) {
+	deadline := time.Now().Add(maxWait)
+	delay := firstDelay
+	for {
+		db, err := connect()
+		if err == nil {
+			return db, nil
+		}
+		if errors.Is(err, ErrNotConfigured) {
+			return nil, err
+		}
+		wait := delay
+		if remaining := time.Until(deadline); remaining < wait {
+			wait = remaining
+		}
+		if wait <= 0 {
+			return nil, err
+		}
+		log.Printf("[TimescaleDB] connect failed, retrying in %v: %v", wait, err)
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("%w (last error: %v)", ctx.Err(), err)
+		case <-time.After(wait):
+		}
+		if delay *= 2; delay > 10*time.Second {
+			delay = 10 * time.Second
+		}
+	}
 }
 
 // Close closes the connection pool
