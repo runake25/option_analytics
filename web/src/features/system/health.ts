@@ -50,7 +50,7 @@ export const METRICS_AGE_S = { watch: 4 * POLL_S, down: 30 };
 /**
  * Data age: seconds since the newest Deribit update reached the server's store. Every option streams from its own
  * ticker (about 1,800 updates/s across ~2,200 options), so the newest update anywhere is normally a fraction of a second
- * old, and the server publishes a diff every 100 ms.
+ * old, and the server publishes a diff as soon as the store changes, at most every 25 ms.
  *   Healthy  < 2 s   a GC pause, a network blip or a handful of missed publish ticks is ordinary jitter.
  *   Watch    < 5 s   a real gap in the stream, but not yet older than this tab's own 5 s HTTP fallback poll.
  *   Degraded < 30 s  the stream is now staler than polling would be; prices are visibly late.
@@ -66,8 +66,8 @@ export const DATA_AGE_S = { watch: 2, degraded: 5, down: 30 };
 export const PRICED_SHARE = { ok: 0.98, watch: 0.8 };
 
 /**
- * Publisher stall. It sends one batch per tick (100 ms) but skips ticks with nothing new, so a low rate is normal in a
- * quiet market. Judged over the last ~10 s of server uptime (two polls): no batch at all while the feed delivered new
+ * Publisher stall. It sends a batch as soon as the store has changes, never closer than the 25 ms publish interval, and sends
+ * nothing when nothing is new, so a low rate is normal in a quiet market. Judged over the last ~10 s of server uptime (two polls): no batch at all while the feed delivered new
  * messages is a stall (Down); no batch and no new messages is idle (Watch, the stream checks explain why).
  */
 export const PUBLISHER_WINDOW_S = 10;
@@ -92,7 +92,7 @@ export const WRITE_ERROR_SHARE = { lifetimeWatch: 0.01 };
 
 /**
  * Stream handling, 99th percentile, as a share of the publish interval: handling that eats into the tick delays the
- * batch. Healthy below 5% of the tick (5 ms at 100 ms), Watch below 25% (25 ms), Degraded from there.
+ * batch. Healthy below 5% of the interval, Watch below 25%, Degraded from there.
  */
 export const HANDLING_P99_SHARE = { watch: 0.05, degraded: 0.25 };
 
@@ -201,10 +201,10 @@ const ABOUT = {
   age: 'Seconds since the newest Deribit update reached our server. Every option streams from its own ticker, so across ~2,200 options the newest update is normally a fraction of a second old. Healthy below 2 s (a pause or a few missed publish ticks), Watch below 5 s (a real gap, but still younger than this tab’s 5 s HTTP fallback poll), Degraded below 30 s (staler than polling would be), Down from 30 s, the same limit the server’s readiness probe uses.',
   priced: 'Tracked contracts that have a mark. A few new or far strikes can wait for their first mark, so Healthy is 98% or more; Watch from 80%; Degraded below; Down when none are priced.',
   tab: 'This browser’s own connection. Live streams every batch; Polling fetches over HTTP every 5 s, so prices can lag; Offline gets nothing.',
-  publisher: 'The server sends a batch of changes at most once per publish interval (about 100 ms), skipping ticks with nothing new. Down if no batch went out over the last ~10 s while new data kept arriving.',
+  publisher: 'The server sends a batch of changes as soon as the store has any, at most once per publish interval (25 ms, so up to 40 a second), and none while nothing is new. Down if no batch went out over the last ~10 s while new data kept arriving.',
   redis: 'Redis relays each batch to the WebSocket servers and keeps a warm copy for restarts. A fallback is a batch whose Redis write failed and went straight to this server’s browsers instead, so you still got it. Only fallbacks while this page has been watching count: Watch for any, Degraded from 10% of batches.',
   writes: 'Snapshots written to TimescaleDB for the price and IV history charts, once a minute. Only errors while this page has been watching count: Degraded for any (each is a missing minute of history). Errors from before it opened are listed and raise no tier, unless they are 1% or more of all writes since start (Watch) before a second reading arrives.',
-  handling: 'Time to process one stream message, 99th percentile, against the publish interval (about 100 ms): Healthy below 5% of it, Watch below 25%, Degraded from there; the thresholds shown on the check follow the interval the server reports.',
+  handling: 'Time to process one stream message, 99th percentile, against the publish interval (the 25 ms minimum between batches): Healthy below 5% of it, Watch below 25%, Degraded from there; the thresholds shown on the check follow the interval the server reports.',
   freshness: 'Deribit’s timestamp to our store, 95th percentile (includes clock skew). Healthy below 1 s, Watch below 3 s, Degraded from 3 s.',
   runtime: 'Go service health: share of CPU spent on garbage collection since start (Watch from 5%, Degraded from 15%) and goroutine count (Watch above 200, Degraded above 1,000, a likely leak).',
   fits: 'The Bates model the server refits every 15 s; rich and cheap flags across the site come from it. Watch if a fit is older than 10 minutes, Degraded if it cannot be read. Details on the Volatility page.',

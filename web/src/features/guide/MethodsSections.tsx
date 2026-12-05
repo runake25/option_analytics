@@ -70,7 +70,7 @@ export function DataSection() {
           ['What is tracked', 'Every option Deribit lists for BTC and ETH, all expiries and strikes, when the instrument list is loaded; the list is refreshed every 10 minutes and expired contracts are dropped.'],
           ['Derived on our server', <>Greeks and the implied vol of the bid and ask (<A to="black76">Black-76</A>, <A to="iv">IV</A>), and the <A to="bates">Bates model</A> fit every 15 seconds.</>],
           ['Derived in your browser', 'SVI smiles and the surface, expiry facts, payoff, probability of profit, scenarios and hedge ideas.'],
-          ['To your browser', 'The server publishes a batched diff of what changed, about every 100 milliseconds, over a WebSocket with sequence numbers; a gap triggers a full resync. If the WebSocket fails the page polls over HTTP every 5 seconds.'],
+          ['To your browser', 'As soon as Deribit sends a change, the server publishes a batched diff of what changed, up to 40 times a second, over a WebSocket with sequence numbers; a gap triggers a full resync. If the WebSocket fails the page polls over HTTP every 5 seconds.'],
           ['History', 'A snapshot of the chain is written to TimescaleDB every minute by default. The contract page reads it at 15m, 1h, 4h, 24h and 7d ranges from raw snapshots and 1-minute, 15-minute and hourly roll-ups.'],
         ]}
       />

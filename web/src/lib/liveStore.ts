@@ -15,7 +15,7 @@ export interface IndexPrices {
   ETH: number;
 }
 
-/** A diff from the backend publisher (about every 100 ms). */
+/** A diff from the backend publisher: sent as soon as the store changes, at least 25 ms apart. */
 export interface BatchMessage {
   type: 'batch';
   ts: number;
