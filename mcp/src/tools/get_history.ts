@@ -89,7 +89,7 @@ export const getHistory = defineTool({
       underlying,
       summary:
         `${input.instrument}, last ${input.window}: mark ${dollars(p.first)} to ${dollars(p.last)} (${change >= 0 ? '+' : '−'}${Math.abs(round(change, 1))}%), high ${dollars(p.high)}, low ${dollars(p.low)}; ` +
-        `mark IV ${round(v.first * 100, 1)}% to ${round(v.last * 100, 1)}%, range ${round(v.low * 100, 1)}% to ${round(v.high * 100, 1)}%. ${rows.length} ${BUCKET[input.window]} buckets.`,
+        `mark IV ${round(v.first * 100, 1)}% to ${round(v.last * 100, 1)}%, range ${round(v.low * 100, 1)}% to ${round(v.high * 100, 1)}%. ${rows.length} buckets of ${BUCKET[input.window]}.`,
       data: {
         instrument: input.instrument,
         window: input.window,
