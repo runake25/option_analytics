@@ -71,17 +71,20 @@ AFTER agree within noise.
 comparisons matched. BEFORE run: 427,777 comparisons, 0 off; 1,400 of 1,400 probes matched. The
 clean blackout rerun adds 120,199 comparisons, 0 off.
 
-## Gaps found (reported, not fixed here)
+## Gaps found
 
 1. **One shard blip pulls the whole instance out of rotation.** `Connected()` needs every shard
    delivering, so scenario 4 turns `/health/ready` to 503 for 2 to 3 s while 75% of the chain never
-   stopped and no client was affected. Still open in AFTER.
+   stopped and no client was affected. **Fixed after the study** (f766738): ready now means every
+   shard delivered data in the last 10 s, so a reconnect shorter than that stays ready. Unit-tested,
+   not re-run here.
 2. **Fixed: reconnect backoff reset only after a connection lived a full minute** (scenario 3
    BEFORE: 50 of 50 clients unrecovered 25 s after the heal). AFTER the worst case is the 10 s cap.
 3. **A live socket with no data and no snapshot looks healthy to the client.** In scenario 7 the
    hub accepts the WebSocket but sends nothing while the store is empty, so the browser shows an
    empty table for the whole outage. Only after 60 s of silence does the client's stale rule fire.
-   Still open.
+   **Fixed after the study** (d286688): an empty store now sends an empty snapshot at the current
+   seq/epoch, so later batches apply without gaps or resyncs. Unit-tested, not re-run here.
 4. **Frozen data on an open socket is only caught by the server's 5 s silence rule and the clients
    cannot tell.** In scenarios 2 and 3 clients stayed connected showing data up to 31 to 66 s old;
    the first signal is the data-age alert at +3 s. A staleness flag in the stream would let the UI
