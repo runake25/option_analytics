@@ -18,7 +18,9 @@ import (
 const (
 	// Deribit accepts at least this many channels per public/subscribe request.
 	subscribeChunk = 200
-	maxBackoff     = 60 * time.Second
+	// maxBackoff bounds how long the feed stays dark after Deribit comes back.
+	// Four connections retrying every 10 s is still gentle on a public endpoint.
+	maxBackoff = 10 * time.Second
 
 	// JSON-RPC ids: subscribe requests count up from idSubscribe.
 	idHeartbeat = 1
@@ -48,13 +50,12 @@ var streamSilence = 5 * time.Second
 func (f *Feed) runShard(ctx context.Context, id int, channels []string) {
 	backoff := initialBackoff
 	for ctx.Err() == nil {
-		started := time.Now()
-		err := f.stream(ctx, channels)
+		delivered, err := f.stream(ctx, channels)
 		if ctx.Err() != nil {
 			return
 		}
-		if time.Since(started) > time.Minute {
-			backoff = initialBackoff // the connection was healthy; reconnect quickly
+		if delivered {
+			backoff = initialBackoff // the path worked, so this is a new failure: retry quickly
 		}
 		f.reconnects.Add(1)
 		logger.Log.Warn("Deribit stream disconnected", zap.Int("shard", id), zap.Error(err), zap.Duration("retry_in", backoff))
@@ -88,12 +89,13 @@ type indexData struct {
 }
 
 // stream runs one connection: heartbeat, chunked subscribe, then the read loop.
+// It reports whether the connection delivered market data before it ended.
 // Only this goroutine writes to conn, so no write lock is needed.
-func (f *Feed) stream(ctx context.Context, channels []string) error {
+func (f *Feed) stream(ctx context.Context, channels []string) (delivered bool, err error) {
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second, EnableCompression: true}
 	conn, _, err := dialer.DialContext(ctx, f.cfg.WSURL, nil)
 	if err != nil {
-		return fmt.Errorf("dial: %w", err)
+		return false, fmt.Errorf("dial: %w", err)
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
@@ -101,11 +103,11 @@ func (f *Feed) stream(ctx context.Context, channels []string) error {
 
 	// Deribit sends a test_request every interval; answering it keeps the session open.
 	if err := send(conn, idHeartbeat, "public/set_heartbeat", map[string]any{"interval": 15}); err != nil {
-		return err
+		return false, err
 	}
 	for i, chunk := range slices.Collect(slices.Chunk(channels, subscribeChunk)) {
 		if err := send(conn, idSubscribe+i, "public/subscribe", map[string]any{"channels": chunk}); err != nil {
-			return err
+			return false, err
 		}
 	}
 
@@ -123,9 +125,9 @@ func (f *Feed) stream(ctx context.Context, channels []string) error {
 		_, raw, err := conn.ReadMessage()
 		if err != nil {
 			if time.Since(lastData) >= streamSilence {
-				return fmt.Errorf("no market data for %v: %w", streamSilence, err)
+				return up, fmt.Errorf("no market data for %v: %w", streamSilence, err)
 			}
-			return fmt.Errorf("read: %w", err)
+			return up, fmt.Errorf("read: %w", err)
 		}
 		start := time.Now()
 		var m rpcMessage
@@ -134,7 +136,7 @@ func (f *Feed) stream(ctx context.Context, channels []string) error {
 		}
 		switch {
 		case m.Error != nil:
-			return fmt.Errorf("deribit error %d: %s", m.Error.Code, m.Error.Message)
+			return up, fmt.Errorf("deribit error %d: %s", m.Error.Code, m.Error.Message)
 		case m.ID != nil && *m.ID >= idSubscribe:
 			var subscribed []string
 			if json.Unmarshal(m.Result, &subscribed) == nil {
@@ -143,7 +145,7 @@ func (f *Feed) stream(ctx context.Context, channels []string) error {
 			}
 		case m.Method == "heartbeat" && m.Params.Type == "test_request":
 			if err := send(conn, idTest, "public/test", map[string]any{}); err != nil {
-				return err
+				return up, err
 			}
 		case m.Method == "subscription":
 			lastData = start
