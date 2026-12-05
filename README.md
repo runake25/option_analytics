@@ -79,21 +79,22 @@ Deribit REST: instrument list at start and every 10 min (new strikes and expirie
 Every dependency has a stated failure mode, an automatic recovery, and a test or an injected fault that proves it.
 Liveness (`/health`) answers "can this process serve?"; readiness (`/health/ready`) answers "is the data fresh?".
 
-| Failure | What users see | How it recovers |
-|---|---|---|
-| One Deribit connection drops | Nothing measurable | Only that connection reconnects and resubscribes (backoff 1 s → 10 s, reset once data flows) |
-| Deribit connection open but silent | Nothing measurable | 5 s without market data (heartbeats do not count) marks it dead and reconnects it |
-| Deribit fully down | Last prices, labelled with their age; status Stale → Down; readiness 503 after 30 s | Every connection retries forever; the first tick after recovery refreshes each option |
-| Deribit down when the backend starts | Site up, empty chain, readiness 503 | The instrument listing retries forever while HTTP serves |
-| Ticker and quote disagree or arrive out of order | Nothing | The quote with the newest exchange timestamp wins, never the latest arrival |
-| Backend restart | A brief disconnect | Browsers reconnect with jittered backoff, see the new epoch, take one shared snapshot; HTTP polling meanwhile |
-| A slow browser | Only that browser | Bounded per-client queue; it sees a sequence gap and asks for a snapshot |
-| TimescaleDB down (at start or later) | History charts only | The connection pool reconnects by itself; startup never waits on it |
+| Failure | What users see | How it recovers | Back to live (measured, 50 clients) |
+|---|---|---|---|
+| One Deribit connection drops | Nothing measurable | Only that connection reconnects and resubscribes (backoff 1 s → 10 s, reset once data flows); readiness tolerates a reconnect under 10 s | never degraded |
+| Deribit connection open but silent | Prices freeze, age shown | 5 s without market data (heartbeats do not count) marks it dead and reconnects it | 1.5 s after the heal |
+| Deribit fully down | Last prices, labelled with their age; status Stale → Down; readiness 503 within 10 s | Every connection retries forever; the first tick after recovery refreshes each option | 6.5 s after the heal |
+| Deribit down when the backend starts | Site up, empty chain, readiness 503 | The instrument listing retries forever while HTTP serves; browsers get an empty snapshot so later updates apply cleanly | 7–9 s after the heal |
+| Ticker and quote disagree or arrive out of order | Nothing | The quote with the newest exchange timestamp wins, never the latest arrival | n/a |
+| Backend restart | A brief disconnect | Browsers reconnect with jittered backoff, see the new epoch, take one shared snapshot; HTTP polling meanwhile | 4.2 s from the kill |
+| A slow browser | Only that browser | Bounded per-client queue; it sees a sequence gap and asks for a snapshot | others unaffected |
+| TimescaleDB down (at start or later) | History charts only | The connection pool reconnects by itself; startup never waits on it | unit-tested |
 
 These are measured, not assumed: `tools/chaos` puts a controllable relay between the backend and Deribit and runs
 50 clients that follow the browser's exact reconnect, sequencing and resync rules, while injecting each failure. Its
 first run found a real bug (after a 60 s blackout, an escalated backoff kept every client dark well after Deribit was
-back), which is fixed. Method and results: [tools/chaos/README.md](tools/chaos/README.md).
+back), which is fixed, and two smaller ones fixed since. Across the run, 397,425 comparisons of client books against
+each other and against fresh snapshots found 0 inconsistencies. Method and results: [tools/chaos/README.md](tools/chaos/README.md).
 
 There is no Redis. With one backend process it only added a hop, a second drop point and a failure mode (a frozen
 Redis delayed every batch by ~1.6 s and failed the health check in an earlier study), so it was removed. If the
