@@ -103,11 +103,11 @@ const every = (r: ReturnType<typeof assessHealth>) => [...r.critical, ...r.suppo
 
 // 3. non-critical only -> Watch / Degraded, never Down
 {
-  const slowStore = assessHealth(input(hist(() => {}, (m) => (m.data_freshness.p95_us = 1_500_000))));
-  ok(slowStore.tier === 'watch' && find(slowStore.supporting, 'freshness')?.tier === 'watch', `exchange-to-store p95 of 1.5 s -> watch (got ${slowStore.tier})`);
+  const slowStore = assessHealth(input(hist(() => {}, (m) => (m.data_freshness.p95_us = 4_000_000))));
+  ok(slowStore.tier === 'watch' && find(slowStore.supporting, 'freshness')?.tier === 'watch', `exchange-to-store p95 of 4 s -> watch (got ${slowStore.tier})`);
   ok(/^Live data is flowing \(/.test(slowStore.sentence), `watch sentence: ${slowStore.sentence}`);
-  const slower = assessHealth(input(hist(() => {}, (m) => (m.data_freshness.p95_us = 3_500_000))));
-  ok(slower.tier === 'degraded', `exchange-to-store p95 of 3.5 s -> degraded (got ${slower.tier})`);
+  const slower = assessHealth(input(hist(() => {}, (m) => (m.data_freshness.p95_us = 12_000_000))));
+  ok(slower.tier === 'degraded', `exchange-to-store p95 of 12 s -> degraded (got ${slower.tier})`);
   const writes = assessHealth(input(hist(() => {}, (m, k) => (m.persistence_worker!.errors_count = k))));
   ok(writes.tier === 'degraded', `new history write errors -> degraded (got ${writes.tier})`);
   const oldWrites = assessHealth(input(hist(() => {}, (m) => (m.persistence_worker!.errors_count = 4))));
