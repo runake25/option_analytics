@@ -8,15 +8,11 @@ import (
 	"crypto-options-analytics/internal/types"
 )
 
-// Audit tests for the model seam. Each test is named after its finding in
-// .audit/findings-pricing.md and asserts the correct behaviour, so it fails
-// today and passes once the finding is fixed.
-
-// pricing-03: nelderMead documents that it stops "after maxEvals evaluations".
+// nelderMead documents that it stops "after maxEvals evaluations".
 // The loop only checks the budget between iterations, and one iteration can
 // spend up to n+2 evaluations (reflect, expand or contract, shrink), so the
 // returned count exceeds maxEvals.
-func TestAuditPricing03NelderMeadHonoursMaxEvals(t *testing.T) {
+func TestNelderMeadHonoursMaxEvals(t *testing.T) {
 	x0 := []float64{0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5}
 	sphere := func(x []float64) float64 {
 		s := 0.0
@@ -39,11 +35,11 @@ func TestAuditPricing03NelderMeadHonoursMaxEvals(t *testing.T) {
 	}
 }
 
-// pricing-04: Calibrate with a context whose deadline has already passed never
+// Calibrate with a context whose deadline has already passed never
 // enters the optimiser, but still scores the untouched starting guess and
 // publishes it as a calibration. Readers of Latest then see a model IV and
 // residual for every instrument from parameters that were never fitted.
-func TestAuditPricing04ExpiredContextPublishesUnfittedModel(t *testing.T) {
+func TestCalibrateWithExpiredContextPublishesNothing(t *testing.T) {
 	c := NewCalibrator(fakeSource{syntheticChain(t, truth)}, []string{"BTC"}, time.Minute)
 	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
@@ -53,12 +49,12 @@ func TestAuditPricing04ExpiredContextPublishesUnfittedModel(t *testing.T) {
 	}
 }
 
-// pricing-05: buildSet creates a group for every expiry that has an
+// buildSet creates a group for every expiry that has an
 // in-range quote on either side, but keeps only the out-of-the-money side as
 // points. An expiry quoted only in the money (for example calls below the
 // forward) becomes a group with no points, and still counts toward the
 // "at least two expiries" check in Calibrate, so a single-expiry set is fitted.
-func TestAuditPricing05BuildSetCountsExpiryWithoutPoints(t *testing.T) {
+func TestBuildSetDropsExpiryWithoutPoints(t *testing.T) {
 	var opts []*types.OptionState
 	for _, o := range syntheticChain(t, truth) {
 		if o.Expiration == "EXP4" && (o.OptionType == "call") == (o.Strike >= o.UnderlyingPrice) {
