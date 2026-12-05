@@ -348,3 +348,15 @@
   color: var(--faint);
   font-size: 11px;
 }
+
+/* System trend bars: a new reading grows up from the baseline; existing bars ease to a new scale. */
+@keyframes od-bar-in {
+  from {
+    transform: scaleY(0);
+  }
+}
+.od-bar {
+  transform-origin: bottom;
+  animation: od-bar-in 320ms var(--ease-out);
+  transition: height 320ms var(--ease-out);
+}

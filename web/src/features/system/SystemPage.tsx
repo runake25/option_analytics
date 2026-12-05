@@ -6,15 +6,12 @@ import { useNow } from '../../lib/useNow';
 import { GuideLink } from '../guide/GuideLink';
 import { SectionHead, Term } from '../../ui/data';
 import { Button, Empty, Panel, SkeletonRows } from '../../ui/primitives';
-import { useScrollFade } from '../../ui/chart';
-import { PIN, cx } from '../../ui/util';
-import { bytes, duration, micros, num0, num1, rateSeries, series, useMetrics, type Metrics, type Sample } from './metrics';
-import { Spark } from './Spark';
+import { cx } from '../../ui/util';
+import { bytes, duration, micros, num0, num1, rateSeries, series, useMetrics, type Metrics, type Point, type Sample } from './metrics';
+import { Bars } from './Bars';
 import { assessHealth, FIT_STALE_MS, GOROUTINES, tierOf, type Tier } from './health';
 import { HealthSummary } from './HealthSummary';
 
-/** Seconds between metric polls (see metrics.ts), for the sparkline hover. */
-const STEP_S = 5;
 /** The Go service gives each Bates calibration this long (internal/model/calibrate.go). */
 const FIT_BUDGET_MS = 3000;
 const DASH = '—';
@@ -27,7 +24,7 @@ const countToneOf = (t: Tier): string | undefined => (t === 'ok' ? 'text-fg' : t
 const countTone = (n: number) => (n > 0 ? 'text-warn' : 'text-muted');
 
 /*
- * Rows of the three lower panels share one grid: label (muted detail line under it), a fixed spark column
+ * Rows of the three lower panels share one grid: label (muted detail line under it), a fixed bar-chart column
  * (empty when a row has no trend), and the value column, right-aligned on the panel's edge.
  */
 const GRID = 'grid grid-cols-[minmax(0,1fr)_88px_auto] content-start items-center gap-x-3 px-3 py-0.5';
@@ -47,8 +44,8 @@ function Row({ label, tip, sub, value, tone, trend }: { label: string; tip?: str
   );
 }
 
-function Trend({ values, fmt, label }: { values: number[]; fmt: (v: number) => string; label: string }) {
-  return <Spark values={values} fmt={fmt} stepSeconds={STEP_S} label={label} className="h-[22px]! w-full" />;
+function Trend({ points, fmt, label }: { points: Point[]; fmt: (v: number) => string; label: string }) {
+  return <Bars points={points} fmt={fmt} label={label} className="h-[22px] w-full" />;
 }
 
 /** Sub-head spanning the grid, one style for every group. */
@@ -59,7 +56,7 @@ function Group({ title, note }: { title: string; note?: string }) {
 /** Fallbacks seen while this page has watched (the server's counter is cumulative since start). */
 /** Change of a cumulative counter over the readings this page has seen, for the "+N in M min" line. */
 function watchedWindow(h: Sample[], counter: (m: Metrics) => number | undefined) {
-  const seen = series(h, counter);
+  const seen = series(h, counter).map((p) => p.v);
   const recent = seen.length >= 2 ? Math.max(0, seen[seen.length - 1] - seen[0]) : null;
   const minutes = h.length >= 2 ? Math.max(1, Math.round((h[h.length - 1].at - h[0].at) / 60_000)) : 0;
   return { recent, minutes };
@@ -84,12 +81,12 @@ const quantile = (sorted: number[], q: number) => sorted[Math.min(sorted.length 
 
 /**
  * Publish to this tab: each live message carries the server's publish time (ts), so the delay is this browser's
- * clock minus that. Samples are kept while this page is open (the last 600), and the 95th is trended once per poll.
+ * clock minus that. Samples are kept while this page is open (the last 600), and the 95th is charted once per poll.
  * It includes any clock offset between this machine and the server.
  */
 function usePublishDelay(updatedAt: number | null, tick: number) {
   const buf = useRef<number[]>([]);
-  const [spark, setSpark] = useState<number[]>([]);
+  const [trend, setTrend] = useState<Point[]>([]);
   useEffect(() => {
     if (updatedAt === null) return;
     const d = Date.now() - updatedAt;
@@ -100,36 +97,46 @@ function usePublishDelay(updatedAt: number | null, tick: number) {
   useEffect(() => {
     if (buf.current.length < 5) return;
     const s = [...buf.current].sort((a, b) => a - b);
-    setSpark((x) => [...x, quantile(s, 0.95)].slice(-120));
+    setTrend((x) => [...x, { at: tick, v: quantile(s, 0.95) }].slice(-120));
   }, [tick]);
   const s = [...buf.current].sort((a, b) => a - b);
   const dist: Dist | null = s.length >= 5 ? { p50: quantile(s, 0.5), p95: quantile(s, 0.95), p99: quantile(s, 0.99), p999: quantile(s, 0.999), max: s[s.length - 1], n: s.length } : null;
-  return { dist, spark };
+  return { dist, trend };
 }
 
-const COLS = ['Median', '95th', '99th', '99.9th', 'Max', 'Samples'];
-const TDN = 'num px-3 text-right whitespace-nowrap';
+const PCTS = [
+  ['Median', 'p50'],
+  ['95th', 'p95'],
+  ['99th', 'p99'],
+  ['99.9th', 'p999'],
+  ['Max', 'max'],
+] as const;
 
-function Cell({ v }: { v: number | undefined }) {
-  return <td className={TDN}>{v === undefined || v <= 0 ? <span className="text-faint">{DASH}</span> : micros(v)}</td>;
-}
+/*
+ * One grid for the header and every stage. On a phone a stage stacks: its name, its bars across the full width, then
+ * the five percentiles in equal columns, each with its own caption. From md up it is one table-like row.
+ */
+const LAT = 'grid grid-cols-5 gap-x-2 px-3 md:grid-cols-[minmax(140px,1.3fr)_repeat(6,minmax(56px,auto))_minmax(120px,2fr)] md:items-center md:gap-x-3';
 
-function StageRow({ label, tip, d, spark }: { label: string; tip: string; d: Dist | null; spark: number[] }) {
+function StageRow({ label, tip, d, trend }: { label: string; tip: string; d: Dist | null; trend: Point[] }) {
   return (
-    <tr className="h-8 border-t border-line/60">
-      <th scope="row" className={cx(PIN, 'bg-panel py-1 pr-2 pl-3 text-left text-[12px] font-normal whitespace-nowrap text-muted')}>
+    <div className={cx(LAT, 'border-t border-line/60 py-2 md:min-h-8 md:py-1')}>
+      <div className="col-span-5 flex items-baseline justify-between gap-2 text-[12px] text-muted md:col-span-1">
         <Term tip={tip}>{label}</Term>
-      </th>
-      <Cell v={d?.p50} />
-      <Cell v={d?.p95} />
-      <Cell v={d?.p99} />
-      <Cell v={d?.p999} />
-      <Cell v={d?.max} />
-      <td className={cx(TDN, 'text-muted')}>{d ? num0(d.n) : DASH}</td>
-      <td className="min-w-[160px] py-1 pr-3 pl-3">
-        <Spark values={spark} fmt={micros} stepSeconds={STEP_S} label={`${label}, 95th percentile`} />
-      </td>
-    </tr>
+        <span className="num text-[11px] text-faint md:hidden">{d ? `${num0(d.n)} samples` : ''}</span>
+      </div>
+      <Bars points={trend} fmt={micros} label={`${label}, 95th percentile`} className="col-span-5 my-2 h-9 md:order-last md:col-span-1 md:my-0 md:h-[22px]" />
+      {PCTS.map(([caption, k]) => {
+        const v = d?.[k];
+        return (
+          <div key={k} className="min-w-0 text-right">
+            <div className="text-[10px] text-faint md:hidden">{caption}</div>
+            <div className="num text-[12px] whitespace-nowrap md:text-[13px]">{v === undefined || v <= 0 ? <span className="text-faint">{DASH}</span> : micros(v)}</div>
+          </div>
+        );
+      })}
+      <div className="num hidden text-right text-[13px] text-muted md:block">{d ? num0(d.n) : DASH}</div>
+    </div>
   );
 }
 
@@ -137,48 +144,36 @@ function LatencyPanel({ m, h, live, tick }: { m: Metrics; h: Sample[]; live: Ret
   const l = m.latency;
   const f = m.data_freshness as Metrics['data_freshness'] & { p999_us?: number; max_us?: number };
   const pub = usePublishDelay(live.updatedAt, tick);
-  const scroller = useScrollFade<HTMLDivElement>();
   return (
-    <Panel title="Latency" actions={<span className="text-[11px] text-muted">exchange → store → publish → this tab; trend is the 95th, this session</span>} className="md:col-span-2 xl:col-span-3">
-      <div ref={scroller} className="od-fade-r overflow-x-auto">
-        <table className="w-full min-w-[760px] text-[13px]">
-          <thead>
-            <tr className="text-[11px] text-muted">
-              <th scope="col" className={cx(PIN, 'bg-panel py-1 pr-2 pl-3 text-left font-normal')}>
-                Stage
-              </th>
-              {COLS.map((c) => (
-                <th key={c} scope="col" className="px-3 py-1 text-right font-normal whitespace-nowrap">
-                  {c}
-                </th>
-              ))}
-              <th scope="col" className="w-full py-1 pr-3 pl-3 text-left font-normal">
-                95th trend
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <StageRow
-              label="Exchange to store"
-              tip="From the exchange's timestamp on a quote to the update landing in the service, over its last 5,000 updates."
-              d={{ p50: f.p50_us, p95: f.p95_us, p99: f.p99_us, p999: f.p999_us, max: f.max_us, n: f.count }}
-              spark={series(h, (x) => x.data_freshness.p95_us)}
-            />
-            <StageRow
-              label="Stream handling"
-              tip="The service's own time to process one stream update, over its last 10,000 updates."
-              d={{ p50: l.p50_us, p95: l.p95_us, p99: l.p99_us, p999: l.p999_us, max: l.max_us, n: l.count }}
-              spark={series(h, (x) => x.latency.p95_us)}
-            />
-            <StageRow
-              label="Publish to this tab"
-              tip="This browser's clock minus the server's publish time on each live message, measured here while this page is open. It includes any clock offset between this machine and the server, so read it as an upper bound."
-              d={pub.dist}
-              spark={pub.spark}
-            />
-          </tbody>
-        </table>
+    <Panel title="Latency" actions={<span className="text-[11px] text-muted">exchange → store → publish → this tab; bars are the 95th, every 5 s</span>} className="md:col-span-2 xl:col-span-3">
+      <div className={cx(LAT, 'hidden py-1 text-[11px] text-muted md:grid')}>
+        <span>Stage</span>
+        {PCTS.map(([caption]) => (
+          <span key={caption} className="text-right">
+            {caption}
+          </span>
+        ))}
+        <span className="text-right">Samples</span>
+        <span>95th, every 5 s</span>
       </div>
+      <StageRow
+        label="Exchange to store"
+        tip="From the exchange's timestamp on a quote to the update landing in the service, over its last 5,000 updates."
+        d={{ p50: f.p50_us, p95: f.p95_us, p99: f.p99_us, p999: f.p999_us, max: f.max_us, n: f.count }}
+        trend={series(h, (x) => x.data_freshness.p95_us)}
+      />
+      <StageRow
+        label="Stream handling"
+        tip="The service's own time to process one stream update, over its last 10,000 updates."
+        d={{ p50: l.p50_us, p95: l.p95_us, p99: l.p99_us, p999: l.p999_us, max: l.max_us, n: l.count }}
+        trend={series(h, (x) => x.latency.p95_us)}
+      />
+      <StageRow
+        label="Publish to this tab"
+        tip="This browser's clock minus the server's publish time on each live message, measured here while this page is open. It includes any clock offset between this machine and the server, so read it as an upper bound."
+        d={pub.dist}
+        trend={pub.trend}
+      />
     </Panel>
   );
 }
@@ -186,7 +181,7 @@ function LatencyPanel({ m, h, live, tick }: { m: Metrics; h: Sample[]; live: Ret
 function ThroughputPanel({ m, h }: { m: Metrics; h: Sample[] }) {
   const feed = m.pipeline?.feed;
   const pub = m.pipeline?.publisher;
-  const rate = (xs: number[]) => (xs.length ? xs[xs.length - 1] : null);
+  const rate = (xs: Point[]) => (xs.length ? xs[xs.length - 1].v : null);
   const fmtRate = (v: number) => `${num1(v)}/s`;
   const fmtBytes = (v: number) => `${bytes(v)}/s`;
   const msg = rateSeries(h, (x) => x.pipeline?.feed.messages);
@@ -196,12 +191,12 @@ function ThroughputPanel({ m, h }: { m: Metrics; h: Sample[] }) {
   const show = (v: number | null, f: (v: number) => string) => (v === null ? DASH : f(v));
   const perBatch = pub && pub.batches ? pub.options_sent / pub.batches : 0;
   return (
-    <Panel title="Throughput" actions={<span className="text-[11px] text-muted">current, with this session's trend</span>}>
+    <Panel title="Throughput" actions={<span className="text-[11px] text-muted">now, with a bar every 5 s</span>}>
       <div className={GRID}>
-        <Row label="Messages in" tip="Deribit stream messages received by the service." sub={`${num0(feed?.messages ?? 0)} total`} value={show(rate(msg), fmtRate)} trend={<Trend values={msg} fmt={fmtRate} label="Messages in" />} />
-        <Row label="Updates handled" tip="Updates the service processes per second, as measured by its latency window." value={`${num1(m.latency.throughput_per_sec)}/s`} trend={<Trend values={handled} fmt={fmtRate} label="Updates handled" />} />
-        <Row label="Batches out" tip="The publisher sends one batched diff per tick." sub={`${num0(pub?.batches ?? 0)} total`} value={show(rate(batches), fmtRate)} trend={<Trend values={batches} fmt={fmtRate} label="Batches out" />} />
-        <Row label="Published" tip="Bytes of batch payload per second, before compression." sub={`${bytes(pub?.bytes_published ?? 0)} total`} value={show(rate(kb), fmtBytes)} trend={<Trend values={kb} fmt={fmtBytes} label="Published" />} />
+        <Row label="Messages in" tip="Deribit stream messages received by the service." sub={`${num0(feed?.messages ?? 0)} total`} value={show(rate(msg), fmtRate)} trend={<Trend points={msg} fmt={fmtRate} label="Messages in" />} />
+        <Row label="Updates handled" tip="Updates the service processes per second, as measured by its latency window." value={`${num1(m.latency.throughput_per_sec)}/s`} trend={<Trend points={handled} fmt={fmtRate} label="Updates handled" />} />
+        <Row label="Batches out" tip="The publisher sends one batched diff per tick." sub={`${num0(pub?.batches ?? 0)} total`} value={show(rate(batches), fmtRate)} trend={<Trend points={batches} fmt={fmtRate} label="Batches out" />} />
+        <Row label="Published" tip="Bytes of batch payload per second, before compression." sub={`${bytes(pub?.bytes_published ?? 0)} total`} value={show(rate(kb), fmtBytes)} trend={<Trend points={kb} fmt={fmtBytes} label="Published" />} />
         <Row label="Browsers connected" tip="Open WebSocket connections to the service." value={num0(m.pipeline?.clients ?? 0)} />
         <Row label="Channels" tip="Deribit stream channels the service is subscribed to." value={num0(feed?.channels ?? 0)} />
         <Row label="Options per batch" tip="Average changed contracts per batch since the service started." value={num1(perBatch)} />
@@ -238,7 +233,7 @@ function ReliabilityPanel({ m, h, live, tone }: { m: Metrics; h: Sample[]; live:
   );
 }
 
-/** A Bates job row: BTC sits in the spark column (right-aligned), ETH on the value edge. */
+/** A Bates job row: BTC sits in the bar-chart column (right-aligned), ETH on the value edge. */
 function JobRow({ label, tip, a, b, tones }: { label: string; tip?: string; a: string; b: string; tones?: [string?, string?] }) {
   return <Row label={label} tip={tip} value={b} tone={tones?.[1]} trend={<span className={cx('num text-[13px] whitespace-nowrap', tones?.[0] ?? 'text-fg')}>{a}</span>} />;
 }
@@ -271,8 +266,8 @@ function RuntimePanel({ m, h, now }: { m: Metrics; h: Sample[]; now: number }) {
         <Row label="Last GC pause" tip="Stop-the-world pause of the most recent garbage collection." sub={`${num0(rt.num_gc)} runs`} value={`${num1(rt.gc_pause_ms)} ms`} />
         <Row label="GC CPU share" tip="Share of the process's CPU time spent in garbage collection since start." value={rt.gc_cpu_fraction === undefined ? DASH : `${(rt.gc_cpu_fraction * 100).toFixed(3)}%`} />
         <Row label="Heap in use" tip="Memory the Go heap is using; 'held' adds idle spans not yet returned to the OS." sub={heapIdle === undefined ? undefined : `${bytes(rt.heap_inuse + heapIdle)} held`} value={bytes(rt.heap_inuse)} />
-        <Row label="Allocation rate" value={`${num1(rt.alloc_rate_mb_sec)} MB/s`} trend={<Trend values={series(h, (x) => x.go_runtime.alloc_rate_mb_sec)} fmt={(v) => `${num1(v)} MB/s`} label="Allocation rate" />} />
-        <Row label="Goroutines" value={num0(rt.num_goroutine)} tone={rt.num_goroutine > GOROUTINES.watch ? 'text-warn' : undefined} trend={<Trend values={series(h, (x) => x.go_runtime.num_goroutine)} fmt={num0} label="Goroutines" />} />
+        <Row label="Allocation rate" value={`${num1(rt.alloc_rate_mb_sec)} MB/s`} trend={<Trend points={series(h, (x) => x.go_runtime.alloc_rate_mb_sec)} fmt={(v) => `${num1(v)} MB/s`} label="Allocation rate" />} />
+        <Row label="Goroutines" value={num0(rt.num_goroutine)} tone={rt.num_goroutine > GOROUTINES.watch ? 'text-warn' : undefined} trend={<Trend points={series(h, (x) => x.go_runtime.num_goroutine)} fmt={num0} label="Goroutines" />} />
         <Group title="Bates calibration" note="about every 15 seconds" />
         <div className="h-[20px]" />
         <div className="flex h-[20px] items-center justify-end text-[11px] text-muted">BTC</div>

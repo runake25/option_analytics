@@ -33,28 +33,34 @@ export function duration(s: number): string {
   return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
 }
 
+/** One trend reading: when it was taken (ms since epoch) and its value. */
+export interface Point {
+  at: number;
+  v: number;
+}
+
 /**
- * A per-second rate from a cumulative counter, between consecutive readings (server uptime as the clock).
- * Negative steps (a counter reset) are skipped.
+ * A per-second rate from a cumulative counter, between consecutive readings (server uptime as the clock), stamped
+ * with the later reading. Negative steps (a counter reset) are skipped.
  */
-export function rateSeries(h: Sample[], counter: (m: Metrics) => number | undefined): number[] {
-  const out: number[] = [];
+export function rateSeries(h: Sample[], counter: (m: Metrics) => number | undefined): Point[] {
+  const out: Point[] = [];
   for (let i = 1; i < h.length; i++) {
     const a = counter(h[i - 1].m);
     const b = counter(h[i].m);
     const dt = h[i].m.uptime_seconds - h[i - 1].m.uptime_seconds;
     if (a === undefined || b === undefined || !(dt > 0) || b < a) continue;
-    out.push((b - a) / dt);
+    out.push({ at: h[i].at, v: (b - a) / dt });
   }
   return out;
 }
 
 /** A gauge's recent values (missing readings skipped). */
-export function series(h: Sample[], gauge: (m: Metrics) => number | undefined): number[] {
-  const out: number[] = [];
+export function series(h: Sample[], gauge: (m: Metrics) => number | undefined): Point[] {
+  const out: Point[] = [];
   for (const s of h) {
     const v = gauge(s.m);
-    if (typeof v === 'number' && Number.isFinite(v)) out.push(v);
+    if (typeof v === 'number' && Number.isFinite(v)) out.push({ at: s.at, v });
   }
   return out;
 }

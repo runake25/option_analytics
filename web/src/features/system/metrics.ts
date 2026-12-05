@@ -135,4 +135,4 @@ export function useMetrics(): MetricsState {
   return { metrics, history: hist, error, fetchedAt, loading, reload };
 }
 
-export { bytes, duration, micros, num0, num1, rateSeries, series } from './format';
+export { bytes, duration, micros, num0, num1, rateSeries, series, type Point } from './format';
