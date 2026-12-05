@@ -10,6 +10,7 @@ import { utcTime } from '../../lib/time';
 import { black76Greeks } from '../../hedge/greeks';
 import { optionFeeUsd } from '../../position/model';
 import { usePrefs } from '../../store/workspace';
+import { useChartSize } from '../../ui/chart';
 import { Segmented } from '../../ui/primitives';
 import { PARAM_BOUNDS, atBound, sviAt } from '../vol/logic';
 import { useSlices } from '../vol/useSlices';
@@ -132,14 +133,17 @@ export function LiveBlack76() {
 
 // ---------------------------------------------------------------- smile
 
-const W = 320;
-const H = 170;
 const P = { l: 30, r: 8, t: 8, b: 22 };
+const MIN_H = 170;
 
 export function LiveSmile() {
   const [u, setU] = useLocalUnderlying();
   const { slices } = useSlices(u);
   const model = useModel(u).data;
+  const [box, { w }] = useChartSize<HTMLDivElement>();
+  const W = w || 320;
+  // Grows with the width in the 32:17 shape of a 320 by 170 drawing, so a wide guide rail gets a tall chart, not a flat one.
+  const H = Math.max(MIN_H, Math.round((W * 17) / 32));
   // Same default as the Volatility page: the fitted expiry with the most points.
   const s = useMemo(() => [...slices].filter((x) => x.fit).sort((a, b) => b.points.length - a.points.length)[0], [slices]);
 
@@ -165,23 +169,23 @@ export function LiveSmile() {
       .filter((x) => x.iv >= yLo && x.iv <= yHi);
     const mid = Math.round((yLo + yHi) / 2);
     chart = (
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={`Smile of the ${expiryLabel(s.expiry)} expiry: market mark IVs as dots, the SVI fit as a line, the Bates model as diamonds.`} className="block">
+      <svg width={W} height={H} role="img" aria-label={`Smile of the ${expiryLabel(s.expiry)} expiry: market mark IVs as dots, the SVI fit as a line, the Bates model as diamonds.`} className="block">
         {[Math.ceil(yLo), mid, Math.floor(yHi)].map((t) => (
           <g key={t}>
             <line x1={P.l} x2={W - P.r} y1={Y(t)} y2={Y(t)} stroke="var(--line)" strokeWidth={0.6} />
-            <text x={P.l - 4} y={Y(t) + 3} textAnchor="end" fontSize="9" fill="var(--muted)" className="num">
+            <text x={P.l - 4} y={Y(t) + 3} textAnchor="end" className="num chart-tick">
               {t}%
             </text>
           </g>
         ))}
         <line x1={X(0)} x2={X(0)} y1={P.t} y2={H - P.b} stroke="var(--line-strong)" strokeDasharray="3 3" />
-        <text x={X(0)} y={H - 8} textAnchor="middle" fontSize="9" fill="var(--muted)">
+        <text x={X(0)} y={H - 8} textAnchor="middle" className="chart-tick">
           ATM (k = 0)
         </text>
-        <text x={P.l} y={H - 8} fontSize="9" fill="var(--faint)">
+        <text x={P.l} y={H - 8} className="chart-tick">
           puts
         </text>
-        <text x={W - P.r} y={H - 8} textAnchor="end" fontSize="9" fill="var(--faint)">
+        <text x={W - P.r} y={H - 8} textAnchor="end" className="chart-tick">
           calls
         </text>
         {pts.map((p) => (
@@ -202,7 +206,7 @@ export function LiveSmile() {
           <Waiting>Waiting for enough quotes to fit a smile…</Waiting>
         ) : (
           <>
-            {chart}
+            <div ref={box}>{chart}</div>
             <div className="mt-1 mb-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted">
               <span className="inline-flex items-center gap-1"><span className="size-2 rounded-full bg-put" />Put mark IV</span>
               <span className="inline-flex items-center gap-1"><span className="size-2 rounded-full bg-call" />Call mark IV</span>

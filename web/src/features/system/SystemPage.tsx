@@ -6,7 +6,8 @@ import { useNow } from '../../lib/useNow';
 import { GuideLink } from '../guide/GuideLink';
 import { SectionHead, Term } from '../../ui/data';
 import { Button, Empty, Panel, SkeletonRows } from '../../ui/primitives';
-import { cx } from '../../ui/util';
+import { useScrollFade } from '../../ui/chart';
+import { PIN, cx } from '../../ui/util';
 import { bytes, duration, micros, num0, num1, rateSeries, series, useMetrics, type Metrics, type Sample } from './metrics';
 import { Spark } from './Spark';
 import { assessHealth, FIT_STALE_MS, GOROUTINES, tierOf, type Tier } from './health';
@@ -116,7 +117,7 @@ function Cell({ v }: { v: number | undefined }) {
 function StageRow({ label, tip, d, spark }: { label: string; tip: string; d: Dist | null; spark: number[] }) {
   return (
     <tr className="h-8 border-t border-line/60">
-      <th scope="row" className="py-1 pr-2 pl-3 text-left text-[12px] font-normal whitespace-nowrap text-muted">
+      <th scope="row" className={cx(PIN, 'bg-panel py-1 pr-2 pl-3 text-left text-[12px] font-normal whitespace-nowrap text-muted')}>
         <Term tip={tip}>{label}</Term>
       </th>
       <Cell v={d?.p50} />
@@ -136,13 +137,14 @@ function LatencyPanel({ m, h, live, tick }: { m: Metrics; h: Sample[]; live: Ret
   const l = m.latency;
   const f = m.data_freshness as Metrics['data_freshness'] & { p999_us?: number; max_us?: number };
   const pub = usePublishDelay(live.updatedAt, tick);
+  const scroller = useScrollFade<HTMLDivElement>();
   return (
     <Panel title="Latency" actions={<span className="text-[11px] text-muted">exchange → store → publish → this tab; trend is the 95th, this session</span>} className="md:col-span-2 xl:col-span-3">
-      <div className="overflow-x-auto">
+      <div ref={scroller} className="od-fade-r overflow-x-auto">
         <table className="w-full min-w-[760px] text-[13px]">
           <thead>
             <tr className="text-[11px] text-muted">
-              <th scope="col" className="py-1 pr-2 pl-3 text-left font-normal">
+              <th scope="col" className={cx(PIN, 'bg-panel py-1 pr-2 pl-3 text-left font-normal')}>
                 Stage
               </th>
               {COLS.map((c) => (

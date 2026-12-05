@@ -2,8 +2,10 @@ import { useMemo } from 'react';
 import { dte, expiryLabel } from '../../lib/format';
 import { fitNoiseVolPts, type ModelData } from '../../lib/useModel';
 import { useNow } from '../../lib/useNow';
+import { useScrollFade } from '../../ui/chart';
+import { Term } from '../../ui/data';
 import { Empty, InfoTip, Panel, Pill } from '../../ui/primitives';
-import { cx } from '../../ui/util';
+import { PIN, cx } from '../../ui/util';
 import { GuideLink } from '../guide/GuideLink';
 import type { ExpiryRef } from '../../lib/reference';
 import { FIT_STATUS, fitByExpiry, refStatus } from './fitQuality';
@@ -36,10 +38,13 @@ export function FitByExpiry({
   const flag = fitNoiseVolPts(model?.rmse_vol_pts);
   const rows = useMemo(() => (model ? fitByExpiry(model, now, flag) : []), [model, now, flag]);
   const minDays = model?.min_days ?? 7;
+  const scroller = useScrollFade<HTMLDivElement>();
   return (
     <Panel
       title="Model fit by expiry"
       className={className}
+      bodyRef={scroller}
+      bodyClassName="od-fade-r"
       actions={
         <>
           <InfoTip
@@ -54,17 +59,17 @@ export function FitByExpiry({
         <Empty title="No model fit yet">The per-expiry fit appears with the first Bates calibration.</Empty>
       ) : (
         <table className="w-full border-collapse text-[12px]">
-          <thead className="sticky top-0 bg-panel">
+          <thead className="sticky top-0 z-[2] bg-panel">
             <tr className="border-b border-line">
-              <th className={cx(TH0, 'text-left')}>Expiry</th>
-              <th className={TH} title="Strikes inside the calibrated region / strikes with a model value">
-                In fit
+              <th className={cx(PIN, TH0, 'bg-panel text-left')}>Expiry</th>
+              <th className={TH}>
+                <Term tip="Strikes inside the calibrated region / strikes with a model value">In fit</Term>
               </th>
-              <th className={TH} title="RMSE over calibrated strikes, vol points">
-                RMSE fit
+              <th className={TH}>
+                <Term tip="RMSE over calibrated strikes, vol points">RMSE fit</Term>
               </th>
-              <th className={TH} title="RMSE over every strike, vol points">
-                RMSE all
+              <th className={TH}>
+                <Term tip="RMSE over every strike, vol points">RMSE all</Term>
               </th>
               <th className={cx(TH0, 'text-left')}>Status</th>
             </tr>
@@ -74,16 +79,21 @@ export function FitByExpiry({
               const ref = refs.get(r.expiry);
               const status = refStatus(r.status, ref) ?? r.status;
               const st = FIT_STATUS[status];
+              const statusText = status === 'short' ? `${st.label} (<${minDays}d)` : st.label;
               const clickable = canFocus(r.expiry);
               const on = r.expiry === focus;
               return (
                 <tr
                   key={r.expiry}
                   onClick={clickable ? () => onFocus(r.expiry) : undefined}
-                  className={cx('border-b border-line/50', clickable && 'cursor-pointer hover:bg-raised/50', on && 'bg-raised/70')}
+                  className={cx(
+                    'border-b border-line/50',
+                    on ? 'bg-[color-mix(in_srgb,var(--raised)_70%,var(--panel))]' : 'bg-panel',
+                    clickable && 'cursor-pointer hover:bg-[color-mix(in_srgb,var(--raised)_50%,var(--panel))]',
+                  )}
                   aria-selected={on || undefined}
                 >
-                  <td className="px-2 py-0.5 whitespace-nowrap">
+                  <td className={cx(PIN, 'bg-inherit px-2 py-0.5 whitespace-nowrap')}>
                     {clickable ? (
                       <button type="button" onClick={(e) => (e.stopPropagation(), onFocus(r.expiry))} className="num text-fg hover:underline" title="Focus this expiry in the smile">
                         {expiryLabel(r.expiry)}
@@ -100,13 +110,13 @@ export function FitByExpiry({
                   <td className={cx('num px-2 py-0.5 text-right', (r.rmseAll ?? 0) > flag && 'text-warn')}>{vp(r.rmseAll)}</td>
                   <td className="px-2 py-0.5">
                     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                      <Pill tone={st.tone} title={st.help}>
-                        {status === 'short' ? `${st.label} (<${minDays}d)` : st.label}
-                      </Pill>
+                      <InfoTip text={st.help} label={statusText}>
+                        <Pill tone={st.tone}>{statusText}</Pill>
+                      </InfoTip>
                       {ref?.svi && (
-                        <span className="num text-[11px] text-muted" title="SVI fit RMSE over the strikes the reference is read on, vol points">
+                        <Term tip="SVI fit RMSE over the strikes the reference is read on, vol points" className="num text-[11px] text-muted">
                           {ref.svi.rmse.toFixed(2)}
-                        </span>
+                        </Term>
                       )}
                     </span>
                   </td>

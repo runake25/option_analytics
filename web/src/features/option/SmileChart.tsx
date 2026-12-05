@@ -1,10 +1,11 @@
-import { useMemo, useRef, useState, useEffect } from 'react';
+import { useMemo } from 'react';
 import { InfoTip, Panel } from '../../ui/primitives';
 import { cx, heat, unit as unitOf } from '../../ui/util';
 import type { OptionData } from '../../types';
 import { int } from '../../lib/format';
 import { buildChain, shownIv, type Underlying } from '../../lib/options';
 import { niceTicks } from '../builder/logic';
+import { useChartSize } from '../../ui/chart';
 
 /** Chart height bounds: it takes the height its panel gives it (taller screens get a taller chart), within these. */
 const MIN_H = 230;
@@ -13,16 +14,8 @@ const M = { t: 12, r: 24, b: 26, l: 46 };
 
 /** This expiry's mark IV by strike (out-of-the-money side of each strike), with the contract highlighted. */
 export function SmileChart({ options, o, className }: { options: OptionData[]; o: OptionData; className?: string }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ w: 480, h: MIN_H + 8 });
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const ro = new ResizeObserver(([e]) => setSize({ w: Math.max(240, Math.floor(e.contentRect.width)), h: Math.floor(e.contentRect.height) }));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  const W = size.w;
+  const [box, size] = useChartSize<HTMLDivElement>();
+  const W = Math.max(240, size.w);
   // the body pads 4px top and bottom, as it does at the sides
   const H = Math.min(MAX_H, Math.max(MIN_H, size.h - 8));
 
@@ -64,20 +57,20 @@ export function SmileChart({ options, o, className }: { options: OptionData[]; o
           {yTicks.map((v) => (
             <g key={v}>
               <line x1={M.l} x2={SW - M.r} y1={y(v)} y2={y(v)} stroke="var(--line)" />
-              <text x={M.l - 6} y={y(v) + 4} textAnchor="end" className="num" fontSize="11" fill="var(--muted)">
+              <text x={M.l - 6} y={y(v) + 4} textAnchor="end" className="num chart-tick">
                 {v.toFixed(0)}%
               </text>
             </g>
           ))}
           {xTicks.map((s) => (
-            <text key={s} x={x(s)} y={H - 8} textAnchor="middle" className="num" fontSize="11" fill="var(--muted)">
+            <text key={s} x={x(s)} y={H - 8} textAnchor="middle" className="num chart-tick">
               {int(s)}
             </text>
           ))}
           {forward >= s0 && forward <= s1 && (
             <g>
               <line x1={x(forward)} x2={x(forward)} y1={M.t} y2={H - M.b} stroke="var(--accent)" strokeDasharray="3 3" opacity={0.6} />
-              <text x={x(forward) + 4} y={M.t + 9} fontSize="10" fill="var(--accent)">
+              <text x={x(forward) + 4} y={M.t + 9} fill="var(--accent)" className="chart-tick">
                 Forward
               </text>
             </g>
@@ -90,7 +83,7 @@ export function SmileChart({ options, o, className }: { options: OptionData[]; o
             <g>
               <line x1={x(o.strike)} x2={x(o.strike)} y1={y(o.mark_iv)} y2={H - M.b} stroke="var(--accent)" strokeWidth={1} />
               <circle cx={x(o.strike)} cy={y(o.mark_iv)} r={6} fill="none" stroke="var(--accent)" strokeWidth={2} />
-              <text x={x(o.strike)} y={Math.max(M.t + 8, y(o.mark_iv) - 11)} textAnchor="middle" className="num" fontSize="11" fontWeight="600" fill="var(--fg)">
+              <text x={x(o.strike)} y={Math.max(M.t + 8, y(o.mark_iv) - 11)} textAnchor="middle" className="num chart-tick" fontWeight="600" fill="var(--fg)">
                 {o.mark_iv.toFixed(1)}%
               </text>
             </g>

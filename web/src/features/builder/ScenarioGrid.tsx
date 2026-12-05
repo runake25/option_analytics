@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
 import { int } from '../../lib/format';
 import { Pill, Segmented } from '../../ui/primitives';
-import { cx, signTone } from '../../ui/util';
+import { useCellReadout, useScrollFade } from '../../ui/chart';
+import { PIN, cx, signTone } from '../../ui/util';
 import { scenarioMatrix, usd, worstOf, SCENARIO_MOVES, SCENARIO_SHIFTS, type BookPart } from './logic';
 
 /** What the scenario grid values when no hedge is being previewed: the whole book or one of its legs. */
@@ -43,6 +44,8 @@ const SELECT = 'h-6 min-w-0 max-w-full flex-1 truncate rounded-[5px] border bord
  * through scenarioMatrix, so they are directly comparable.
  */
 export function ScenarioGrid({ whole, spot, at, book, ivShift, hoverSpot, scope, setScope, parts, part, setPart, preview, diff, setDiff }: Props) {
+  const read = useCellReadout<[number, number], HTMLTableElement>();
+  const scroller = useScrollFade<HTMLDivElement>();
   const shown = useMemo(() => {
     if (preview) return scenarioMatrix([...whole.legs, ...preview.legs], spot, at, [...whole.linear, ...preview.linear]);
     if (scope === 'leg' && part) return scenarioMatrix(part.legs, spot, at, part.linear);
@@ -130,12 +133,12 @@ export function ScenarioGrid({ whole, spot, at, book, ivShift, hoverSpot, scope,
           </span>
         )}
       </div>
-      <div className="min-h-0 flex-1 overflow-auto">
-        <table className="h-full w-full border-separate border-spacing-0.5 text-[12px]">
+      <div ref={scroller} className="od-fade-r min-h-0 flex-1 overflow-auto">
+        <table ref={read.grid} className="h-full w-full border-separate border-spacing-0.5 text-[12px]">
           <caption className="sr-only">{caption}, by spot move and implied volatility shift</caption>
           <thead>
             <tr>
-              <th className="h-5 text-right text-[11px] font-normal text-muted">Spot move</th>
+              <th className={cx(PIN, 'h-5 bg-panel text-right text-[11px] font-normal text-muted')}>Spot move</th>
               {SCENARIO_SHIFTS.map((s, j) => (
                 <th
                   key={s}
@@ -152,7 +155,14 @@ export function ScenarioGrid({ whole, spot, at, book, ivShift, hoverSpot, scope,
           <tbody>
             {cells.map((r, i) => (
               <tr key={SCENARIO_MOVES[i]}>
-                <th scope="row" className={cx('num rounded-l-[3px] pr-1.5 text-right font-normal whitespace-nowrap', i === hoverRow ? 'bg-accent/15 text-accent' : SCENARIO_MOVES[i] === 0 ? 'text-fg' : 'text-muted')}>
+                <th
+                  scope="row"
+                  className={cx(
+                    PIN,
+                    'num rounded-l-[3px] pr-1.5 text-right font-normal whitespace-nowrap',
+                    i === hoverRow ? 'bg-[color-mix(in_srgb,var(--accent)_15%,var(--panel))] text-accent' : cx('bg-panel', SCENARIO_MOVES[i] === 0 ? 'text-fg' : 'text-muted'),
+                  )}
+                >
                   {moveLabel(SCENARIO_MOVES[i])}
                   {SCENARIO_MOVES[i] !== 0 && <span className="sr-only"> {spot > 0 ? int(spot * (1 + SCENARIO_MOVES[i])) : ''}</span>}
                 </th>
@@ -160,6 +170,7 @@ export function ScenarioGrid({ whole, spot, at, book, ivShift, hoverSpot, scope,
                   <td
                     key={j}
                     title={tip(i, j)}
+                    {...read.cell([i, j])}
                     className={cx(
                       'num rounded-[3px] px-1.5 py-0.5 text-right whitespace-nowrap',
                       signTone(p),
@@ -176,6 +187,8 @@ export function ScenarioGrid({ whole, spot, at, book, ivShift, hoverSpot, scope,
           </tbody>
         </table>
       </div>
+      {/* A touch has no title tooltip: the tapped cell's comparison shows here instead. */}
+      {read.touch && read.at && <p className="num text-[12px] text-fg">{tip(read.at[0], read.at[1])}</p>}
     </div>
   );
 }

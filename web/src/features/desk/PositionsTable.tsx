@@ -4,8 +4,8 @@ import { money, price, signed } from '../../lib/format';
 import { legLabel } from '../../position/model';
 import { useWorkspace, type Book } from '../../store/workspace';
 import { Button, Empty, Panel } from '../../ui/primitives';
-import { cx, signTone } from '../../ui/util';
-import { useElementWidth } from '../builder/useElementWidth';
+import { PIN, cx, signTone } from '../../ui/util';
+import { useChartSize, useScrollFade } from '../../ui/chart';
 import { positionRows, type PositionRow } from './exportCsv';
 import { useCsvExport, usePriceContext } from './useCsvExport';
 
@@ -42,7 +42,8 @@ export function PositionsTable({ books, className }: { books: Book[]; className?
   const setActiveBook = useWorkspace((s) => s.setActiveBook);
   const nav = useNavigate();
   const rows = useMemo(() => positionRows(books, ctx), [books, ctx]);
-  const [wrap, width] = useElementWidth<HTMLDivElement>();
+  const [wrap, { w: width }] = useChartSize<HTMLDivElement>();
+  const scroller = useScrollFade<HTMLDivElement>();
   const cards = width > 0 && width < TABLE_MIN;
   const nBooks = books.filter((b) => b.legs.length).length;
   const open = (id: string) => {
@@ -65,7 +66,7 @@ export function PositionsTable({ books, className }: { books: Book[]; className?
         </>
       }
     >
-      <div ref={wrap} className="relative overflow-x-auto">
+      <div ref={wrap} className="relative">
         {rows.length === 0 ? (
           <Empty title="No positions" />
         ) : cards ? (
@@ -94,10 +95,11 @@ export function PositionsTable({ books, className }: { books: Book[]; className?
             ))}
           </ul>
         ) : (
+          <div ref={scroller} className="od-fade-r overflow-x-auto">
           <table className="w-full min-w-[640px] border-collapse whitespace-nowrap text-[13px]">
             <thead>
               <tr className="border-b border-line">
-                <th className={cx(TH, 'text-left')}>Book</th>
+                <th className={cx(PIN, TH, 'bg-panel text-left')}>Book</th>
                 <th className={cx(TH, 'text-left')}>Contract</th>
                 <th className={cx(TH, 'text-right')}>Qty</th>
                 <th className={cx(TH, 'text-right')}>Entry</th>
@@ -115,8 +117,8 @@ export function PositionsTable({ books, className }: { books: Book[]; className?
                 return (
                   <tr
                     key={`${r.bookId}:${r.instrument}`}
-                    className={cx('hover:bg-raised/50', first && i > 0 ? 'border-t border-line' : 'border-t border-line/40 first:border-0')}>
-                      <td className="max-w-[220px] px-2 py-1">{first ? <BookLink r={r} onOpen={open} /> : null}</td>
+                    className={cx('bg-panel hover:bg-[color-mix(in_srgb,var(--raised)_50%,var(--panel))]', first && i > 0 ? 'border-t border-line' : 'border-t border-line/40 first:border-0')}>
+                      <td className={cx(PIN, 'max-w-[220px] bg-inherit px-2 py-1')}>{first ? <BookLink r={r} onOpen={open} /> : null}</td>
                       <td className="px-2 py-1">
                         <Contract r={r} />
                       </td>
@@ -133,6 +135,7 @@ export function PositionsTable({ books, className }: { books: Book[]; className?
               })}
             </tbody>
           </table>
+          </div>
         )}
       </div>
     </Panel>

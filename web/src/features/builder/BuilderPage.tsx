@@ -156,8 +156,9 @@ function BookView() {
         </span>
       }
     >
-      <div className={desktop ? 'min-h-0 flex-1 px-2 pt-2' : 'px-2 pt-2'}>
-        <PayoffChart legs={b.active} linear={b.linear} spot={b.spot} horizon={b.horizon} dayOffset={dayOffset} ivShift={iv} breakevens={b.analysis?.breakevens ?? []} height={desktop ? 'fill' : 300} overlay={overlay} onHoverSpot={setHoverSpot} />
+      {/* 60dvh keeps the whole chart on screen on a phone held sideways. */}
+      <div className={desktop ? 'min-h-0 flex-1 px-2 pt-2' : 'box-content h-[min(300px,60dvh)] px-2 pt-2'}>
+        <PayoffChart legs={b.active} linear={b.linear} spot={b.spot} horizon={b.horizon} dayOffset={dayOffset} ivShift={iv} breakevens={b.analysis?.breakevens ?? []} height="fill" overlay={overlay} onHoverSpot={setHoverSpot} />
       </div>
       <PayoffControls day={dayOffset} setDay={setDay} maxDays={b.maxDays} iv={iv} setIv={setIv} active={b.active} />
     </Panel>
@@ -308,7 +309,7 @@ function BookView() {
           {legsPanel}
           {summaryPanel}
           {payoffPanel}
-          <Panel className="h-[400px] shrink-0" title="Scenarios" bodyClassName="overflow-hidden" actions={scenarioActions}>
+          <Panel className="h-[400px] max-h-[80dvh] shrink-0" title="Scenarios" bodyClassName="overflow-hidden" actions={scenarioActions}>
             {scenarioBody}
           </Panel>
           <Panel className="shrink-0" title="Hedge ideas" bodyClassName="overflow-visible">

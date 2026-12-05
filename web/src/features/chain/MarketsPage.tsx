@@ -16,7 +16,7 @@ import { ActiveTable } from './ActiveTable';
 import { ChainTable, type Side } from './ChainTable';
 import { ExpiryFacts } from './ExpiryFacts';
 import { ExpirySmile } from './ExpirySmile';
-import { useSize } from './useSize';
+import { useChartSize } from '../../ui/chart';
 import { chainMinWidth, COLUMN_DEFS } from './columns';
 import { deltaText, int, price } from '../../lib/format';
 import { ExpiryStrip } from './ExpiryStrip';
@@ -315,7 +315,7 @@ export function MarketsPage() {
   }, [chainAll]);
   // "Near ATM" is sized by the market, not the panel: strikes within ±2σ of the forward, 1σ being this expiry's
   // ATM-implied move. A 4-hour daily shows a handful of strikes, a quarterly most of the ladder.
-  const [tabRef, tabSize] = useSize<HTMLDivElement>();
+  const [tabRef, tabSize] = useChartSize<HTMLDivElement>();
   const move = summary ? expectedMove(forward, summary.atmIv, (summary.time - now) / MS_PER_YEAR) : null;
   const nearHalf = move ? NEAR_SIGMAS * move.usd : 0;
   const rows = useMemo(() => {

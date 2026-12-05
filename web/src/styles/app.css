@@ -1,5 +1,8 @@
 @import 'tailwindcss';
 
+/* Touch screens: targets grow to at least 24px (WCAG 2.2 target size), more where the row has room. */
+@custom-variant coarse (@media (pointer: coarse));
+
 /*
  * Options Desk design tokens.
  * Colour carries meaning only: calls are glacier blue, puts are ember orange (a pair that
@@ -150,6 +153,16 @@
   .heat-ramp {
     background: linear-gradient(90deg, var(--heat-0), var(--heat-1), var(--heat-2), var(--heat-3), var(--heat-4));
   }
+  /*
+   * SVG chart text: 11px is the smallest size still legible on a phone. Muted ink unless the <text> sets its own fill
+   * (any CSS fill would beat the attribute). --faint is 2.9:1 on the dark panel, too weak for text.
+   */
+  .chart-tick {
+    font-size: 11px;
+  }
+  .chart-tick:not([fill]) {
+    fill: var(--muted);
+  }
 }
 
 /* Quote cell pulse when a bid/ask actually changes: a short edge line shows direction. */
@@ -266,6 +279,10 @@
 }
 .od-fade-x[data-more-left][data-more-right] {
   mask-image: linear-gradient(90deg, transparent 0, #000 28px, #000 calc(100% - 28px), transparent 100%);
+}
+/* Right edge only: a table whose first column is pinned would fade its own labels at the left. */
+.od-fade-r[data-more-right] {
+  mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent 100%);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -6,10 +6,10 @@ import { useShallow } from 'zustand/react/shallow';
 import { MAX_BOOKS, useWorkspace } from '../../store/workspace';
 import { RowMenu } from '../../ui/Menu';
 import { Button, Dialog, Empty, Panel, Pill } from '../../ui/primitives';
-import { cx, signTone } from '../../ui/util';
+import { PIN, cx, signTone } from '../../ui/util';
 import type { BookStats } from './bookStats';
 import { relTime } from './logic';
-import { useElementWidth } from '../builder/useElementWidth';
+import { useChartSize, useScrollFade } from '../../ui/chart';
 import { useCsvExport } from './useCsvExport';
 
 /** Below this panel width the books stack as cards instead of a wide table. */
@@ -169,7 +169,8 @@ export function BooksTable({ stats }: { stats: BookStats[] }) {
   const now = useNow(5000);
   const [editing, setEditing] = useState<string | null>(null);
   const [del, setDel] = useState<BookStats | null>(null);
-  const [wrap, width] = useElementWidth<HTMLDivElement>();
+  const [wrap, { w: width }] = useChartSize<HTMLDivElement>();
+  const scroller = useScrollFade<HTMLDivElement>();
   const csv = useCsvExport();
   const cards = width > 0 && width < TABLE_MIN;
   const open = (id: string) => {
@@ -199,7 +200,7 @@ export function BooksTable({ stats }: { stats: BookStats[] }) {
       {stats.length === 0 ? (
         <Empty title="No books" />
       ) : (
-        <div ref={wrap} className="relative overflow-x-auto">
+        <div ref={wrap} className="relative">
           {cards ? (
             <ul>
               {stats.map((s) => (
@@ -219,10 +220,11 @@ export function BooksTable({ stats }: { stats: BookStats[] }) {
               ))}
             </ul>
           ) : (
+          <div ref={scroller} className="od-fade-r overflow-x-auto">
           <table className="w-full min-w-[900px] border-collapse whitespace-nowrap text-[13px]">
             <thead>
               <tr className="border-b border-line">
-                <th className={cx(TH, 'text-left')}>Name</th>
+                <th className={cx(PIN, TH, 'bg-panel text-left')}>Name</th>
                 <th className={cx(TH, 'text-left')}>Underlying</th>
                 <th className={cx(TH, 'text-right')}>Legs</th>
                 <th className={cx(TH, 'text-right')}>Net cost</th>
@@ -242,8 +244,8 @@ export function BooksTable({ stats }: { stats: BookStats[] }) {
                 const active = s.book.id === activeBookId;
                 const has = s.legs > 0 && s.underlying !== null && s.missing < s.legs;
                 return (
-                  <tr key={s.book.id} className={cx('border-b border-line/60 hover:bg-raised/50', active && 'bg-raised/40')}>
-                    <td className="px-2 py-1">
+                  <tr key={s.book.id} className={cx('border-b border-line/60 hover:bg-[color-mix(in_srgb,var(--raised)_50%,var(--panel))]', active ? 'bg-[color-mix(in_srgb,var(--raised)_40%,var(--panel))]' : 'bg-panel')}>
+                    <td className={cx(PIN, 'bg-inherit px-2 py-1')}>
                       <span className="flex items-center gap-1.5">
                         <NameCell s={s} onOpen={() => open(s.book.id)} editing={editing === s.book.id} stop={() => setEditing(null)} />
                         {active && <Pill tone="accent">Active</Pill>}
@@ -278,6 +280,7 @@ export function BooksTable({ stats }: { stats: BookStats[] }) {
               })}
             </tbody>
           </table>
+          </div>
           )}
         </div>
       )}

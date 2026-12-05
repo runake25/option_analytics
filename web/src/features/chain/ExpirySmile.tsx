@@ -9,7 +9,7 @@ import { InfoTip, Panel } from '../../ui/primitives';
 import { niceTicks } from '../builder/logic';
 import { GuideLink } from '../guide/GuideLink';
 import { expectedMove } from './expiryStats';
-import { useSize } from './useSize';
+import { useChartSize } from '../../ui/chart';
 import { modelRuns, notCalibratedText, type ModelPt } from '../vol/fitQuality';
 
 const PAD = { l: 40, r: 12, t: 14, b: 20 };
@@ -75,7 +75,7 @@ export interface ExpirySmileProps {
  */
 export function ExpirySmile({ rows, forward, atmIv, time, expiryLabel, models, expRef, minDays = 7, selected, onSelect }: ExpirySmileProps) {
   const clipId = `xsmile-clip${useId().replace(/:/g, '')}`;
-  const [ref, size] = useSize<HTMLDivElement>();
+  const [ref, size] = useChartSize<HTMLDivElement>();
   const [hover, setHover] = useState<Pt | null>(null);
   const now = useNow(60_000);
   const move = expectedMove(forward, atmIv, (time - now) / MS_PER_YEAR);
@@ -183,20 +183,20 @@ export function ExpirySmile({ rows, forward, atmIv, time, expiryLabel, models, e
           {yTicks.map((v) => (
             <g key={v}>
               <line x1={PAD.l} x2={W - PAD.r} y1={y(v)} y2={y(v)} stroke="var(--line)" strokeWidth={0.7} />
-              <text x={PAD.l - 6} y={y(v) + 3.5} textAnchor="end" className="num" fontSize="10.5" fill="var(--muted)">
+              <text x={PAD.l - 6} y={y(v) + 3.5} textAnchor="end" className="num chart-tick">
                 {v.toFixed(0)}%
               </text>
             </g>
           ))}
           {xTicks.map((s) => (
-            <text key={s} x={Math.min(W - PAD.r - 18, Math.max(PAD.l + 18, x(s)))} y={H - 5} textAnchor="middle" className="num" fontSize="10.5" fill="var(--muted)">
+            <text key={s} x={Math.min(W - PAD.r - 18, Math.max(PAD.l + 18, x(s)))} y={H - 5} textAnchor="middle" className="num chart-tick">
               {int(s)}
             </text>
           ))}
           {fx !== null && (
             <g>
               <line x1={fx} x2={fx} y1={PAD.t} y2={PAD.t + ih} stroke="var(--accent)" strokeDasharray="3 3" strokeOpacity={0.7} />
-              <text x={fx} y={PAD.t - 4} textAnchor="middle" className="num" fontSize="10" fill="var(--accent)">
+              <text x={fx} y={PAD.t - 4} textAnchor="middle" className="num chart-tick" fill="var(--accent)">
                 Fwd {int(Math.round(forward))}
               </text>
             </g>

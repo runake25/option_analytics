@@ -1,27 +1,20 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { niceTicks } from '../builder/logic';
-import { Button, Empty, InfoTip, Panel, Pill } from '../../ui/primitives';
+import { Button, ChartTip, Chip, Empty, InfoTip, Panel, Pill } from '../../ui/primitives';
 import { cx } from '../../ui/util';
 import { COARSE, RANGES, RANGE_MINUTES, domainOf, fetchRange, timeTick, timeTicks, valueOf, type Point, type Range, type Series } from './history';
 import { IV_SD_FLOOR, RELIABLE_SAMPLES, band, statsLevel, windowStats, zOf, zText, type WindowStats } from './zscore';
 import { utcDateTime } from '../../lib/time';
+import { nearest, useChartSize, useScrub } from '../../ui/chart';
 
 /** Plot height bounds: the plot takes the height its panel gives it (taller screens get a taller chart), within these. */
 const MIN_H = 280;
 const MAX_H = 600;
-
-/** Content-box size of an element, kept current with a ResizeObserver (so resizing the window redraws the chart). */
-function useBoxSize(ref: React.RefObject<HTMLElement | null>): { w: number; h: number } {
-  const [size, setSize] = useState({ w: 640, h: MIN_H });
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const ro = new ResizeObserver(([e]) => setSize({ w: Math.max(240, Math.floor(e.contentRect.width)), h: Math.floor(e.contentRect.height) }));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [ref]);
-  return size;
-}
+/** Width of each value axis; below NARROW wide the axes shrink to their labels so a phone keeps a usable plot. */
+const AXIS_W = 66;
+const NARROW = 480;
+/** Advance of one 11px IBM Plex Mono character, for sizing an axis to its labels. */
+const TICK_CHAR_W = 6.6;
 
 const usd = (v: number, d: number) => `$${v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })}`;
 
@@ -115,13 +108,11 @@ function Plot({
   tone: 'call' | 'put';
   stats: WindowStats | null;
 }) {
-  const box = useRef<HTMLDivElement>(null);
-  const size = useBoxSize(box);
-  const W = size.w;
+  const [box, size] = useChartSize<HTMLDivElement>();
+  const W = Math.max(240, size.w);
   const H = Math.min(MAX_H, Math.max(MIN_H, size.h));
   // clip-path ids must be valid in url(#...): strip the colons React puts in useId values
   const clipId = `hc-clip-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  const [hover, setHover] = useState<number | null>(null);
   const t1 = end;
   const t0 = end - RANGE_MINUTES[range] * 60_000;
   // Focused first, then the others in their fixed order: the first gets the left axis, the second the right.
@@ -141,14 +132,15 @@ function Plot({
   );
   const left = scales[0];
   const right = scales[1] as Scale | undefined;
-  const M = { t: 10, r: right ? 66 : 16, b: 24, l: 66 };
+  const la = axis(left);
+  const ra = right ? axis(right) : null;
+  const axisW = (a: ReturnType<typeof axis>) => (W < NARROW ? Math.min(AXIS_W, Math.ceil(Math.max(...a.ticks.map((v) => a.fmt(v).length)) * TICK_CHAR_W) + 10) : AXIS_W);
+  const M = { t: 10, r: ra ? axisW(ra) : 16, b: 24, l: axisW(la) };
   const iw = W - M.l - M.r;
   const ih = H - M.t - M.b;
   const x = (t: number) => M.l + ((t - t0) / (t1 - t0)) * iw;
   const yOf = (sc: Scale) => (v: number) => M.t + (1 - (v - sc.lo) / (sc.hi - sc.lo)) * ih;
   const y = yOf(left);
-  const la = axis(left);
-  const ra = right ? axis(right) : null;
 
   const paths = useMemo(
     () =>
@@ -177,39 +169,25 @@ function Plot({
   // Hover reads only samples inside the window; a bucket stamped just before its start still draws (clipped) so the
   // line enters from the left edge instead of starting late.
   const valid = useMemo(() => data.filter((p) => p.t >= t0 && p.t <= t1 && order.some((s) => valueOf(p, s) !== null)), [data, order, t0, t1]);
-  const nearest = (px: number): number | null => {
-    if (!valid.length) return null;
-    const t = t0 + ((px - M.l) / iw) * (t1 - t0);
-    let best = 0;
-    for (let i = 1; i < valid.length; i++) if (Math.abs(valid[i].t - t) < Math.abs(valid[best].t - t)) best = i;
-    return best;
-  };
-  const hp = hover !== null ? valid[hover] : null;
+  const scrub = useScrub(valid.length, (px) => nearest(valid.length, (i) => x(valid[i].t), px));
+  const hp = scrub.i !== null ? (valid[scrub.i] ?? null) : null;
   const hv = hp ? valueOf(hp, focus) : null;
   const color = left.color;
 
   return (
-    <div ref={box} className="relative min-h-[280px] w-full flex-1">
+    <div ref={box} className="relative min-h-[280px] w-full flex-1 select-none">
       <svg
         width={W}
         height={H}
         role="img"
-        tabIndex={0}
         aria-label={`History chart of ${order.map((s) => SERIES_NAME[s]).join(', ')}; left axis ${SERIES_NAME[left.s]}${right ? `, right axis ${SERIES_NAME[right.s]}` : ''}. Use left and right arrow keys to read values.`}
-        className="absolute top-0 left-0 block touch-pan-y rounded-[3px]"
-        onPointerMove={(e) => setHover(nearest(e.clientX - e.currentTarget.getBoundingClientRect().left))}
-        onPointerLeave={() => setHover(null)}
-        onBlur={() => setHover(null)}
-        onKeyDown={(e) => {
-          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-          e.preventDefault();
-          setHover((h) => Math.max(0, Math.min(valid.length - 1, (h ?? valid.length - 1) + (e.key === 'ArrowLeft' ? -1 : 1))));
-        }}
+        {...scrub.plot}
+        className="absolute top-0 left-0 block rounded-[3px]"
       >
         {la.ticks.map((v) => (
           <g key={v}>
             <line x1={M.l} x2={W - M.r} y1={y(v)} y2={y(v)} stroke="var(--line)" />
-            <text x={M.l - 6} y={y(v) + 4} textAnchor="end" className="num" fontSize="11" fill={scales.length > 1 ? left.color : 'var(--muted)'}>
+            <text x={M.l - 6} y={y(v) + 4} textAnchor="end" className="num chart-tick" fill={scales.length > 1 ? left.color : 'var(--muted)'}>
               {la.fmt(v)}
             </text>
           </g>
@@ -217,7 +195,7 @@ function Plot({
         {right && ra && (
           <g aria-hidden="true">
             {ra.ticks.map((v) => (
-              <text key={v} x={W - M.r + 6} y={yOf(right)(v) + 4} textAnchor="start" className="num" fontSize="11" fill={right.color}>
+              <text key={v} x={W - M.r + 6} y={yOf(right)(v) + 4} textAnchor="start" className="num chart-tick" fill={right.color}>
                 {ra.fmt(v)}
               </text>
             ))}
@@ -230,7 +208,7 @@ function Plot({
           const px = x(t);
           const anchor = px + half > W ? 'end' : px - half < 0 ? 'start' : 'middle';
           return (
-            <text key={t} x={anchor === 'end' ? Math.min(px + half, W - 2) : anchor === 'start' ? 2 : px} y={H - 6} textAnchor={anchor} className="num" fontSize="11" fill="var(--muted)">
+            <text key={t} x={anchor === 'end' ? Math.min(px + half, W - 2) : anchor === 'start' ? 2 : px} y={H - 6} textAnchor={anchor} className="num chart-tick">
               {label}
             </text>
           );
@@ -247,7 +225,7 @@ function Plot({
               // drop a label that would crowd its inner neighbour (bands only a few px apart)
               if (k !== 0 && Math.abs(y(v) - y(v - Math.sign(k) * stats.sd)) < 11) return null;
               return (
-                <text key={k} x={M.l + 4} y={y(v) - 3} className="num" fontSize="10" fill="var(--faint)">
+                <text key={k} x={M.l + 4} y={y(v) - 3} className="num chart-tick">
                   {label}
                 </text>
               );
@@ -284,10 +262,7 @@ function Plot({
         )}
       </svg>
       {hp && (
-        <div
-          className="pointer-events-none absolute top-2 z-10 rounded-md border border-line-strong bg-raised px-2 py-1.5 text-[12px] shadow-pop"
-          style={{ left: Math.min(Math.max(x(hp.t) + 10, M.l), W - 200) }}
-        >
+        <ChartTip x={x(hp.t)} width={W} min={M.l} top={8}>
           <div className="text-[11px] text-muted">{utcDateTime(hp.t)}</div>
           {hp.mark !== null && (
             <div className="num flex justify-between gap-4">
@@ -319,24 +294,14 @@ function Plot({
               </span>
             </div>
           )}
-        </div>
+        </ChartTip>
       )}
     </div>
   );
 }
 
-/**
- * Series chips, as on the Volatility smile: click adds a series or focuses it (the focused one owns the left
- * axis, the bands and the headline), right-click, × or Delete removes it.
- */
+/** Series chips, as on the Volatility smile: the focused series owns the left axis, the bands and the headline. */
 function SeriesChips({ selected, focus, onFocus, onRemove, tone }: { selected: Series[]; focus: Series | null; onFocus: (s: Series) => void; onRemove: (s: Series) => void; tone: 'call' | 'put' }) {
-  const removeChip = (s: Series, el: HTMLElement | null) => {
-    const row = el?.closest('[data-chip-row]');
-    const chips = row ? Array.from(row.querySelectorAll<HTMLButtonElement>('button[data-chip]')) : [];
-    const i = chips.findIndex((b) => b.dataset.chip === s);
-    onRemove(s);
-    if (el && document.activeElement === el) (chips[i + 1] ?? chips[i - 1])?.focus();
-  };
   return (
     <div className="flex flex-wrap items-center gap-1" data-chip-row role="group" aria-label="Series on the chart">
       {SERIES.map((s) => {
@@ -344,47 +309,19 @@ function SeriesChips({ selected, focus, onFocus, onRemove, tone }: { selected: S
         const focused = on && s === focus;
         const label = SERIES_LABEL[s];
         return (
-          <span key={s} className={cx('inline-flex h-6 items-center rounded-[5px] border', on ? (focused ? 'border-accent bg-raised text-fg' : 'border-line-strong bg-raised text-fg') : 'border-line text-muted hover:text-fg')}>
-            <button
-              type="button"
-              data-chip={s}
-              aria-pressed={on}
-              aria-current={focused || undefined}
-              aria-keyshortcuts={on ? 'Delete Backspace' : undefined}
-              title={on ? (focused ? `${label} is focused (left axis and bands). Right-click or Delete to remove it.` : `Focus ${label}. Right-click or Delete to remove it.`) : `Add ${label} to the chart`}
-              onClick={() => onFocus(s)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                if (on) removeChip(s, e.currentTarget);
-              }}
-              onKeyDown={(e) => {
-                if (on && (e.key === 'Delete' || e.key === 'Backspace')) {
-                  e.preventDefault();
-                  removeChip(s, e.currentTarget);
-                }
-              }}
-              className={cx('inline-flex h-full items-center gap-1.5 px-2 text-[12px]', on && 'pr-1')}
-            >
-              <span className="inline-block h-0.5 w-3 rounded-full" style={{ background: on ? seriesColor(s, tone) : 'var(--line-strong)' }} aria-hidden="true" />
-              {label}
-            </button>
-            {on && (
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label={`Remove ${label} from the chart`}
-                title={`Remove ${label}`}
-                onClick={() => onRemove(s)}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  onRemove(s);
-                }}
-                className="flex h-full items-center pr-1.5 pl-0.5 text-[13px] leading-none text-muted hover:text-fg"
-              >
-                ×
-              </button>
-            )}
-          </span>
+          <Chip
+            key={s}
+            id={s}
+            on={on}
+            focused={focused}
+            title={on ? (focused ? `${label} is focused (left axis and bands). Right-click or Delete to remove it.` : `Focus ${label}. Right-click or Delete to remove it.`) : `Add ${label} to the chart`}
+            removeLabel={`Remove ${label} from the chart`}
+            onClick={() => onFocus(s)}
+            onRemove={() => onRemove(s)}
+          >
+            <span className="inline-block h-0.5 w-3 rounded-full" style={{ background: on ? seriesColor(s, tone) : 'var(--line-strong)' }} aria-hidden="true" />
+            {label}
+          </Chip>
         );
       })}
     </div>
@@ -470,7 +407,7 @@ export default function HistoryChart({ name, tone, className }: { name: string; 
             disabled={loading || !available.has(r)}
             aria-label={`${r}, ${COARSE[r] ? 'hourly' : '1-minute'} samples`}
             onClick={() => setRange(r)}
-            className={cx('num h-5 rounded-[3px] px-1.5 text-[12px] disabled:opacity-35', active === r ? 'bg-raised text-fg shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'text-muted hover:text-fg')}
+            className={cx('num h-5 rounded-[3px] px-1.5 text-[12px] disabled:opacity-35 coarse:min-h-[24px]', active === r ? 'bg-raised text-fg shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'text-muted hover:text-fg')}
           >
             {r}
           </button>
@@ -521,7 +458,7 @@ export default function HistoryChart({ name, tone, className }: { name: string; 
             aria-pressed={bands}
             onClick={() => setBands((b) => !b)}
             title="Show the window mean and ±1σ / ±2σ bands behind the line"
-            className={cx('h-6 rounded-[5px] border px-2 text-[12px]', bands ? 'border-line-strong bg-raised text-fg' : 'border-line text-muted hover:text-fg')}
+            className={cx('h-6 rounded-[5px] border px-2 text-[12px] coarse:h-[28px]', bands ? 'border-line-strong bg-raised text-fg' : 'border-line text-muted hover:text-fg')}
           >
             Mean ± σ bands
           </button>

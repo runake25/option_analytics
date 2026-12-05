@@ -7,7 +7,7 @@ import type { OptionData } from '../../types';
 import { normalizeQty, underlyingOf, useWorkspace } from '../../store/workspace';
 import { Button, InfoTip, Pill } from '../../ui/primitives';
 import { cx, signTone } from '../../ui/util';
-import { useElementWidth } from './useElementWidth';
+import { useChartSize } from '../../ui/chart';
 
 function prem(usd: number, o: PricedLeg['o'], unit: 'usd' | 'coin'): string {
   return unit === 'coin' ? coin(usd / o.underlying_price) : price(usd, o.underlying);
@@ -141,7 +141,7 @@ export function LegsTable({
 }) {
   const flip = useWorkspace((s) => s.flipLeg);
   const remove = useWorkspace((s) => s.removeLeg);
-  const [ref, w] = useElementWidth<HTMLDivElement>();
+  const [ref, { w }] = useChartSize<HTMLDivElement>();
   const cards = w > 0 && w < CARDS_BELOW;
   const showFee = w === 0 || w >= SHOW_FEE;
   const showIv = w === 0 || w >= SHOW_IV;

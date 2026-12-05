@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react';
 import { expiryLabel, int } from '../../lib/format';
 import { usePrefs } from '../../store/workspace';
 import { Empty, InfoTip, Panel, Segmented } from '../../ui/primitives';
-import { cx, heat, unit } from '../../ui/util';
+import { useCellReadout, useScrollFade } from '../../ui/chart';
+import { PIN, cx, heat, unit } from '../../ui/util';
 import type { Slice } from '../../vol/smile';
 import { ATM_COL, COLS, DELTA_COLS, RATIO_COLS, buildGrid, deltaLabel, type ColumnMode } from './logic';
 import { GuideLink } from '../guide/GuideLink';
@@ -22,7 +23,8 @@ const GRID = `104px repeat(${COLS}, minmax(36px, 1fr))`;
 
 export function Heatmap({ slices, focus, onSelect, u }: { slices: Slice[]; focus: string | null; onSelect: (code: string) => void; u: string }) {
   const [mode, setMode] = useState<ColumnMode>('moneyness');
-  const [hov, setHov] = useState<[number, number] | null>(null);
+  const read = useCellReadout<[number, number]>();
+  const scroller = useScrollFade<HTMLDivElement>();
   const dark = usePrefs().theme === 'dark';
   const { rows, lo, hi, loClipped, hiClipped } = useMemo(() => buildGrid(slices, mode), [slices, mode]);
   const focusRow = rows.find((r) => r.slice.expiry === focus) ?? rows[0];
@@ -33,8 +35,8 @@ export function Heatmap({ slices, focus, onSelect, u }: { slices: Slice[]; focus
     return `${Math.round(RATIO_COLS[j] * 100)}%`;
   };
 
-  const hc = hov ? rows[hov[0]]?.cells[hov[1]] : null;
-  const hs = hov ? rows[hov[0]]?.slice : null;
+  const hc = read.at ? rows[read.at[0]]?.cells[read.at[1]] : null;
+  const hs = read.at ? rows[read.at[0]]?.slice : null;
 
   return (
     <Panel
@@ -61,10 +63,10 @@ export function Heatmap({ slices, focus, onSelect, u }: { slices: Slice[]; focus
         <Empty title="No fitted expiries yet" />
       ) : (
         <div className="p-2.5">
-          <div className="overflow-x-auto pb-1">
-            <div role="table" aria-label={`${u} implied volatility surface`} className="min-w-[640px]">
+          <div ref={scroller} className="od-fade-r overflow-x-auto pb-1">
+            <div ref={read.grid} role="table" aria-label={`${u} implied volatility surface`} className="min-w-[640px]">
               <div role="row" className="grid gap-px pb-1" style={{ gridTemplateColumns: GRID }}>
-                <div role="columnheader" className="text-[11px] text-muted">
+                <div role="columnheader" className={cx(PIN, 'bg-panel text-[11px] text-muted')}>
                   Expiry
                 </div>
                 {Array.from({ length: COLS }, (_, j) => (
@@ -80,7 +82,7 @@ export function Heatmap({ slices, focus, onSelect, u }: { slices: Slice[]; focus
                     role="rowheader"
                     aria-pressed={r.slice.expiry === focus}
                     onClick={() => onSelect(r.slice.expiry)}
-                    className={cx('flex items-center justify-between gap-1 whitespace-nowrap rounded-[3px] px-1.5 text-left text-[12px] hover:bg-raised', r.slice.expiry === focus ? 'bg-raised text-fg ring-1 ring-accent' : 'text-muted')}
+                    className={cx(PIN, 'flex items-center justify-between gap-1 whitespace-nowrap rounded-[3px] px-1.5 text-left text-[12px] hover:bg-raised', r.slice.expiry === focus ? 'bg-raised text-fg ring-1 ring-accent' : 'bg-panel text-muted')}
                   >
                     <span>{expiryLabel(r.slice.expiry)}</span>
                     <span className="num text-[11px] text-faint">{r.slice.days < 1 ? `${Math.max(1, Math.round(r.slice.days * 24))}h` : `${Math.round(r.slice.days)}d`}</span>
@@ -95,11 +97,10 @@ export function Heatmap({ slices, focus, onSelect, u }: { slices: Slice[]; focus
                         role="cell"
                         tabIndex={-1}
                         onClick={() => onSelect(r.slice.expiry)}
-                        onPointerEnter={() => setHov([i, j])}
-                        onPointerLeave={() => setHov(null)}
+                        {...read.cell([i, j])}
                         title={c.extrap ? `${c.iv.toFixed(2)}%, extrapolated beyond quoted strikes` : undefined}
                         aria-label={c.extrap ? `${c.iv.toFixed(0)}%, extrapolated` : undefined}
-                        className={cx('num relative h-6 text-center text-[11px] lg:h-8 lg:text-[12px] 2xl:h-9', j === ATM_COL && 'shadow-[inset_1px_0_0_var(--fg),inset_-1px_0_0_var(--fg)]', r.slice.expiry === focus && 'brightness-110')}
+                        className={cx('num relative h-6 text-center text-[11px] lg:h-8 lg:text-[12px] 2xl:h-9 coarse:min-h-[24px]', j === ATM_COL && 'shadow-[inset_1px_0_0_var(--fg),inset_-1px_0_0_var(--fg)]', r.slice.expiry === focus && 'brightness-110')}
                         style={
                           c.extrap
                             ? { backgroundColor: fade(heat(t)), color: 'var(--muted)' }

@@ -1,15 +1,15 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useMemo } from 'react';
 import type { Linear, PricedLeg } from '../../position/model';
 import { useExpiries } from '../../data/hooks';
 import { expiryTime, type Underlying } from '../../lib/options';
 import { money } from '../../lib/format';
-import { InfoTip } from '../../ui/primitives';
+import { ChartTip, InfoTip } from '../../ui/primitives';
 import { GuideLink } from '../guide/GuideLink';
 import { signTone } from '../../ui/util';
 import { cx } from '../../ui/util';
 import { cdf, forwardAt, horizonDays, lognormal, pdf, priceAtSigmas, type Lognormal } from './distribution';
 import { axisNum, axisSigned, bookPnlAt, chartRange, niceTicks, payoffSeries, DAY_MS } from './logic';
-import { useElementSize } from './useElementWidth';
+import { useChartSize, useScrub } from '../../ui/chart';
 
 const NO_LINEAR: readonly Linear[] = [];
 
@@ -24,12 +24,12 @@ interface Props {
   dayOffset: number;
   ivShift: number;
   breakevens: number[];
-  /** Pixel height, or 'fill' to take the height of the parent (which must have one). */
+  /** Plot height in px (on a phone the legend sits above it), or 'fill' to take the height of the parent (which must have one). */
   height?: number | 'fill';
   compact?: boolean;
   /** A second at-expiry curve drawn over the book's: a hedged book or a single leg. */
   overlay?: PayoffOverlay | null;
-  /** Called with the hovered spot price, or null when the pointer leaves the plot. Pass a stable function. */
+  /** Called with the spot price being read (hover, touch or arrow keys), or null when nothing is read. */
   onHoverSpot?: (spot: number | null) => void;
 }
 
@@ -64,11 +64,10 @@ function pct(p: number): string {
 }
 
 function PayoffChartImpl({ legs, linear = NO_LINEAR, spot, horizon, dayOffset, ivShift, breakevens, height: heightProp = 260, compact, overlay, onHoverSpot }: Props) {
-  const [ref, size] = useElementSize<HTMLDivElement>();
+  const [ref, size] = useChartSize<HTMLDivElement>();
   const width = size.w;
   const fill = heightProp === 'fill';
-  const height = fill ? Math.max(160, size.h) : heightProp;
-  const [hover, setHover] = useState<number | null>(null);
+  const height = fill ? Math.max(120, size.h) : heightProp;
   const expiries = useExpiries((legs[0]?.o.underlying ?? 'BTC') as Underlying);
 
   // Lognormal on the earliest expiry's forward and ATM IV, at the slider date (or expiry).
@@ -104,9 +103,15 @@ function PayoffChartImpl({ legs, linear = NO_LINEAR, spot, horizon, dayOffset, i
   const w = Math.max(200, width);
   const iw = w - PAD.l - PAD.r;
   const ih = height - PAD.t - PAD.b;
+  const n = model?.xs.length ?? 0;
+  const scrub = useScrub(
+    n,
+    (px) => (px < PAD.l || px > PAD.l + iw ? null : Math.round(((px - PAD.l) / iw) * (n - 1))),
+    (i) => onHoverSpot?.(i === null || !model ? null : model.xs[Math.max(0, Math.min(n - 1, i))]),
+  );
 
-  const box = fill ? { height: '100%' } : { height };
-  if (!model) return <div ref={ref} style={box} />;
+  const plotBox = fill ? undefined : { height };
+  if (!model) return <div ref={ref} style={fill ? { height: '100%' } : plotBox} />;
   const { xs, expiry, today, over, lo, hi, yLo, yHi } = model;
   const X = (v: number) => PAD.l + ((v - lo) / (hi - lo)) * iw;
   const Y = (v: number) => PAD.t + (1 - (v - yLo) / (yHi - yLo)) * ih;
@@ -116,7 +121,7 @@ function PayoffChartImpl({ legs, linear = NO_LINEAR, spot, horizon, dayOffset, i
   const xt = niceTicks(lo, hi, compact ? 4 : Math.max(3, Math.floor(iw / 90)));
   const yt = niceTicks(yLo, yHi, compact ? 3 : 5);
   const todayLabel = dayOffset < 0.5 ? 'Today' : `In ${Math.round(dayOffset)} days`;
-  const hi_ = hover === null ? null : Math.max(0, Math.min(xs.length - 1, hover));
+  const hi_ = scrub.i === null ? null : Math.max(0, Math.min(xs.length - 1, scrub.i));
   const clipId = `po-${compact ? 'c' : 'f'}`;
 
   // Density area along the bottom of the plot, scaled so its peak is DIST_SHARE of the plot height.
@@ -143,123 +148,13 @@ function PayoffChartImpl({ legs, linear = NO_LINEAR, spot, horizon, dayOffset, i
   }
   const sigmaGuides = dist && distArea ? SIGMA_GUIDES.map((k) => ({ k, x: X(priceAtSigmas(dist.d, k)) })).filter((g) => g.x > PAD.l + 8 && g.x < PAD.l + iw - 8) : [];
 
-  const onMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    const px = e.clientX - r.left - PAD.l;
-    const v = lo + (px / iw) * (hi - lo);
-    if (px < 0 || px > iw) {
-      onHoverSpot?.(null);
-      return setHover(null);
-    }
-    const idx = Math.round(((v - lo) / (hi - lo)) * (xs.length - 1));
-    setHover(idx);
-    onHoverSpot?.(xs[Math.max(0, Math.min(xs.length - 1, idx))]);
-  };
-
   const be = breakevens.filter((b) => b > lo && b < hi);
   const summary = `Payoff chart. ${be.length ? `Breakevens at ${be.map((b) => axisNum(b)).join(', ')}.` : 'No breakeven in range.'} Spot ${axisNum(spot)}.`;
 
   return (
-    <div ref={ref} className="relative overflow-hidden select-none" style={box}>
-      <svg width={w} height={height} role="img" aria-label={summary} onPointerMove={onMove} onPointerLeave={() => {
-          setHover(null);
-          onHoverSpot?.(null);
-        }} className="block touch-pan-y">
-        <defs>
-          <clipPath id={`${clipId}-up`}>
-            <rect x={PAD.l} y={PAD.t} width={iw} height={Math.max(0, y0 - PAD.t)} />
-          </clipPath>
-          <clipPath id={`${clipId}-plot`}>
-            <rect x={PAD.l} y={PAD.t} width={iw} height={ih} />
-          </clipPath>
-          <clipPath id={`${clipId}-dn`}>
-            <rect x={PAD.l} y={y0} width={iw} height={Math.max(0, PAD.t + ih - y0)} />
-          </clipPath>
-        </defs>
-        {yt.map((t) => (
-          <g key={`y${t}`}>
-            <line x1={PAD.l} x2={PAD.l + iw} y1={Y(t)} y2={Y(t)} stroke="var(--line)" strokeWidth={t === 0 ? 1.2 : 0.6} />
-            <text x={PAD.l - 6} y={Y(t) + 3.5} textAnchor="end" className="num" fontSize="10.5" fill="var(--muted)">
-              {axisSigned(t)}
-            </text>
-          </g>
-        ))}
-        {xt.map((t) => (
-          <text key={`x${t}`} x={X(t)} y={height - 5} textAnchor="middle" className="num" fontSize="10.5" fill="var(--muted)">
-            {axisNum(t)}
-          </text>
-        ))}
-        {distArea && (
-          <g pointerEvents="none" aria-hidden>
-            <path d={distArea} fill="var(--muted)" fillOpacity={0.2} />
-            <path d={distTop} fill="none" stroke="var(--muted)" strokeOpacity={0.55} strokeWidth={1} />
-            {sigmaGuides.map((g) => (
-              <g key={g.k}>
-                <line x1={g.x} x2={g.x} y1={PAD.t} y2={base} stroke="var(--faint)" strokeOpacity={0.4} strokeDasharray="1 3" />
-                {!compact && (
-                  <text x={g.x} y={base - 3} textAnchor="middle" className="num" fontSize="9.5" fill="var(--muted)">
-                    {g.k < 0 ? '−' : '+'}
-                    {Math.abs(g.k)}σ
-                  </text>
-                )}
-              </g>
-            ))}
-          </g>
-        )}
-        <path d={area} fill="var(--pos)" fillOpacity={0.16} clipPath={`url(#${clipId}-up)`} />
-        <path d={area} fill="var(--neg)" fillOpacity={0.16} clipPath={`url(#${clipId}-dn)`} />
-        <line x1={X(spot)} x2={X(spot)} y1={PAD.t} y2={PAD.t + ih} stroke="var(--muted)" strokeDasharray="3 3" />
-        {!compact && (
-          <text x={X(spot) + 4} y={distArea ? base - ih * DIST_SHARE - 5 : PAD.t + 9} fontSize="10.5" fill="var(--muted)">
-            Spot
-          </text>
-        )}
-        <path d={line(expiry)} fill="none" stroke="var(--fg)" strokeWidth={1.6} />
-        <path d={line(today)} fill="none" stroke="var(--accent)" strokeWidth={1.6} strokeDasharray="5 3" />
-        {over && overlay && <path d={line(over)} fill="none" stroke={overlay.color} strokeWidth={1.8} clipPath={`url(#${clipId}-plot)`} />}
-        {be.map((b) => (
-          <circle key={b} cx={X(b)} cy={y0} r={3.5} fill="var(--panel)" stroke="var(--fg)" strokeWidth={1.5} />
-        ))}
-        {hi_ !== null && (
-          <g pointerEvents="none">
-            <line x1={X(xs[hi_])} x2={X(xs[hi_])} y1={PAD.t} y2={PAD.t + ih} stroke="var(--line-strong)" />
-            <circle cx={X(xs[hi_])} cy={Y(expiry[hi_])} r={3} fill="var(--fg)" />
-            <circle cx={X(xs[hi_])} cy={Y(today[hi_])} r={3} fill="var(--accent)" />
-            {over && overlay && Y(over[hi_]) >= PAD.t && Y(over[hi_]) <= PAD.t + ih && <circle cx={X(xs[hi_])} cy={Y(over[hi_])} r={3} fill={overlay.color} />}
-          </g>
-        )}
-      </svg>
-      {hi_ !== null && (
-        <div
-          className="pointer-events-none absolute top-1 z-10 rounded-md border border-line-strong bg-raised px-2 py-1.5 text-[12px] shadow-pop"
-          style={{ left: Math.min(w - 170, Math.max(PAD.l, X(xs[hi_]) + 10)) }}
-        >
-          <div className="num text-fg">
-            {money(xs[hi_])} <span className="text-muted">({((xs[hi_] / spot - 1) * 100 >= 0 ? '+' : '−') + Math.abs((xs[hi_] / spot - 1) * 100).toFixed(1)}%)</span>
-          </div>
-          <div className="flex justify-between gap-4">
-            <span className="text-muted">At expiry</span>
-            <span className={cx('num', signTone(expiry[hi_]))}>{money(expiry[hi_], { sign: true })}</span>
-          </div>
-          <div className="flex justify-between gap-4">
-            <span className="text-muted">{todayLabel}</span>
-            <span className={cx('num', signTone(today[hi_]))}>{money(today[hi_], { sign: true })}</span>
-          </div>
-          {over && overlay && (
-            <div className="flex justify-between gap-4">
-              <span className="max-w-[9rem] truncate text-muted">{overlay.label}</span>
-              <span className={cx('num', signTone(over[hi_]))}>{money(over[hi_], { sign: true })}</span>
-            </div>
-          )}
-          {dist && distArea && (
-            <div className="flex justify-between gap-4">
-              <span className="text-muted">P(S&lt;x)</span>
-              <span className="num text-fg">{pct(cdf(dist.d, xs[hi_]))}</span>
-            </div>
-          )}
-        </div>
-      )}
-      <div className={cx('pointer-events-none absolute right-3 left-12 flex flex-wrap justify-end gap-x-3 text-[11px] text-muted', compact ? 'top-0' : 'top-1')}>
+    <div className={cx('relative flex flex-col overflow-hidden select-none', fill && 'h-full')}>
+      {/* Over the plot from md up; on a phone it wraps to two or three lines, so it takes its own rows above. */}
+      <div className={cx('pointer-events-none flex flex-wrap justify-end gap-x-3 text-[11px] text-muted max-md:mb-1 max-md:px-2.5 md:absolute md:right-3 md:left-12 md:z-[1]', compact ? 'md:top-0' : 'md:top-1')}>
         <span className="inline-flex items-center gap-1">
           <svg width="14" height="6" aria-hidden>
             <line x1="0" x2="14" y1="3" y2="3" stroke="var(--fg)" strokeWidth="2" />
@@ -294,6 +189,100 @@ function PayoffChartImpl({ legs, linear = NO_LINEAR, spot, horizon, dayOffset, i
             </span>
             {!compact && <GuideLink anchor="distribution" label="How the implied distribution is computed" className="pointer-events-auto" />}
           </span>
+        )}
+      </div>
+      <div ref={ref} className={cx('relative', fill && 'min-h-0 flex-1')} style={plotBox}>
+        <svg width={w} height={height} role="img" aria-label={summary} {...scrub.plot} className="block">
+          <defs>
+            <clipPath id={`${clipId}-up`}>
+              <rect x={PAD.l} y={PAD.t} width={iw} height={Math.max(0, y0 - PAD.t)} />
+            </clipPath>
+            <clipPath id={`${clipId}-plot`}>
+              <rect x={PAD.l} y={PAD.t} width={iw} height={ih} />
+            </clipPath>
+            <clipPath id={`${clipId}-dn`}>
+              <rect x={PAD.l} y={y0} width={iw} height={Math.max(0, PAD.t + ih - y0)} />
+            </clipPath>
+          </defs>
+          {yt.map((t) => (
+            <g key={`y${t}`}>
+              <line x1={PAD.l} x2={PAD.l + iw} y1={Y(t)} y2={Y(t)} stroke="var(--line)" strokeWidth={t === 0 ? 1.2 : 0.6} />
+              <text x={PAD.l - 6} y={Y(t) + 3.5} textAnchor="end" className="num chart-tick">
+                {axisSigned(t)}
+              </text>
+            </g>
+          ))}
+          {xt.map((t) => (
+            <text key={`x${t}`} x={X(t)} y={height - 5} textAnchor="middle" className="num chart-tick">
+              {axisNum(t)}
+            </text>
+          ))}
+          {distArea && (
+            <g pointerEvents="none" aria-hidden>
+              <path d={distArea} fill="var(--muted)" fillOpacity={0.2} />
+              <path d={distTop} fill="none" stroke="var(--muted)" strokeOpacity={0.55} strokeWidth={1} />
+              {sigmaGuides.map((g) => (
+                <g key={g.k}>
+                  <line x1={g.x} x2={g.x} y1={PAD.t} y2={base} stroke="var(--faint)" strokeOpacity={0.4} strokeDasharray="1 3" />
+                  {!compact && (
+                    <text x={g.x} y={base - 3} textAnchor="middle" className="num chart-tick">
+                      {g.k < 0 ? '−' : '+'}
+                      {Math.abs(g.k)}σ
+                    </text>
+                  )}
+                </g>
+              ))}
+            </g>
+          )}
+          <path d={area} fill="var(--pos)" fillOpacity={0.16} clipPath={`url(#${clipId}-up)`} />
+          <path d={area} fill="var(--neg)" fillOpacity={0.16} clipPath={`url(#${clipId}-dn)`} />
+          <line x1={X(spot)} x2={X(spot)} y1={PAD.t} y2={PAD.t + ih} stroke="var(--muted)" strokeDasharray="3 3" />
+          {!compact && (
+            <text x={X(spot) + 4} y={distArea ? base - ih * DIST_SHARE - 5 : PAD.t + 9} className="chart-tick">
+              Spot
+            </text>
+          )}
+          <path d={line(expiry)} fill="none" stroke="var(--fg)" strokeWidth={1.6} />
+          <path d={line(today)} fill="none" stroke="var(--accent)" strokeWidth={1.6} strokeDasharray="5 3" />
+          {over && overlay && <path d={line(over)} fill="none" stroke={overlay.color} strokeWidth={1.8} clipPath={`url(#${clipId}-plot)`} />}
+          {be.map((b) => (
+            <circle key={b} cx={X(b)} cy={y0} r={3.5} fill="var(--panel)" stroke="var(--fg)" strokeWidth={1.5} />
+          ))}
+          {hi_ !== null && (
+            <g pointerEvents="none">
+              <line x1={X(xs[hi_])} x2={X(xs[hi_])} y1={PAD.t} y2={PAD.t + ih} stroke="var(--line-strong)" />
+              <circle cx={X(xs[hi_])} cy={Y(expiry[hi_])} r={3} fill="var(--fg)" />
+              <circle cx={X(xs[hi_])} cy={Y(today[hi_])} r={3} fill="var(--accent)" />
+              {over && overlay && Y(over[hi_]) >= PAD.t && Y(over[hi_]) <= PAD.t + ih && <circle cx={X(xs[hi_])} cy={Y(over[hi_])} r={3} fill={overlay.color} />}
+            </g>
+          )}
+        </svg>
+        {hi_ !== null && (
+          <ChartTip x={X(xs[hi_])} width={w} min={PAD.l}>
+            <div className="num text-fg">
+              {money(xs[hi_])} <span className="text-muted">({((xs[hi_] / spot - 1) * 100 >= 0 ? '+' : '−') + Math.abs((xs[hi_] / spot - 1) * 100).toFixed(1)}%)</span>
+            </div>
+            <div className="flex justify-between gap-4">
+              <span className="text-muted">At expiry</span>
+              <span className={cx('num', signTone(expiry[hi_]))}>{money(expiry[hi_], { sign: true })}</span>
+            </div>
+            <div className="flex justify-between gap-4">
+              <span className="text-muted">{todayLabel}</span>
+              <span className={cx('num', signTone(today[hi_]))}>{money(today[hi_], { sign: true })}</span>
+            </div>
+            {over && overlay && (
+              <div className="flex justify-between gap-4">
+                <span className="max-w-[9rem] truncate text-muted">{overlay.label}</span>
+                <span className={cx('num', signTone(over[hi_]))}>{money(over[hi_], { sign: true })}</span>
+              </div>
+            )}
+            {dist && distArea && (
+              <div className="flex justify-between gap-4">
+                <span className="text-muted">P(S&lt;x)</span>
+                <span className="num text-fg">{pct(cdf(dist.d, xs[hi_]))}</span>
+              </div>
+            )}
+          </ChartTip>
         )}
       </div>
     </div>

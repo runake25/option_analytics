@@ -1,11 +1,10 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo } from 'react';
 import { expiryLabel, int, signed } from '../../lib/format';
 import { fitNoiseVolPts, type ModelData } from '../../lib/useModel';
-import { Empty, InfoTip, Panel, Pill } from '../../ui/primitives';
-import { cx } from '../../ui/util';
+import { ChartTip, Chip, Empty, InfoTip, Panel, Pill } from '../../ui/primitives';
 import type { Slice } from '../../vol/smile';
 import { niceTicks } from '../builder/logic';
-import { useElementSize } from '../builder/useElementWidth';
+import { nearest, useChartSize, useScrub } from '../../ui/chart';
 import { sviAt, sig } from './logic';
 import { fitByExpiry, modelRuns, notCalibratedText, type ModelPt } from './fitQuality';
 import type { ExpiryRef } from '../../lib/reference';
@@ -13,16 +12,18 @@ import { useNow } from '../../lib/useNow';
 import { GuideLink } from '../guide/GuideLink';
 
 const PAD = { l: 44, r: 12, t: 10, b: 38 };
-/** Minimum chart height; on wide layouts the chart grows to fill its panel so the grid row has no blank band. */
-const MIN_H = 300;
+/**
+ * Minimum chart height on a phone, where the panel is as tall as its content. From md the box's min-height is 300px,
+ * and on wide layouts the chart grows to fill its panel so the grid row has no blank band.
+ */
+const MIN_H = 220;
 const DASH = ['', '6 3', '2 3'];
 
 function Chart({ slices, focus, model, focusRef }: { slices: Slice[]; focus: Slice; model: ModelData | null; focusRef: ExpiryRef | undefined }) {
-  const [ref, size] = useElementSize<HTMLDivElement>();
+  const [ref, size] = useChartSize<HTMLDivElement>();
   const width = size.w;
   const H = Math.max(MIN_H, size.h);
   const clipId = `smile-clip${useId().replace(/:/g, '')}`;
-  const [hx, setHx] = useState<number | null>(null);
   const w = Math.max(280, width);
   const iw = w - PAD.l - PAD.r;
   const ih = H - PAD.t - PAD.b;
@@ -75,7 +76,8 @@ function Chart({ slices, focus, model, focusRef }: { slices: Slice[]; focus: Sli
   const runPath = (pts: ModelPt[]) => pts.map((m, i) => `${i ? 'L' : 'M'}${X(m.x).toFixed(1)},${Y(m.iv).toFixed(1)}`).join('');
   const inY = (v: number) => v >= dom.yLo && v <= dom.yHi;
 
-  const near = hx === null ? null : focus.points.reduce<(typeof focus.points)[number] | null>((b, p) => (b === null || Math.abs(X(p.k) - hx) < Math.abs(X(b.k) - hx) ? p : b), null);
+  const scrub = useScrub(focus.points.length, (px) => nearest(focus.points.length, (i) => X(focus.points[i].k), px));
+  const near = scrub.i === null ? null : (focus.points[scrub.i] ?? null);
   const nearInst = near && anyFit ? model?.instruments[near.instrument] : undefined;
   const nearModel = nearInst?.model_iv;
   // Under min_days the focused expiry's own SVI curve is the reference curve: labelled on the curve.
@@ -83,15 +85,14 @@ function Chart({ slices, focus, model, focusRef }: { slices: Slice[]; focus: Sli
   const labelK = focus.kHi;
 
   return (
-    <div ref={ref} className="relative min-h-[300px] flex-1 select-none">
+    <div ref={ref} className="relative min-h-[220px] flex-1 select-none md:min-h-[300px]">
       <svg
         className="absolute inset-0"
         width={w}
         height={H}
         role="img"
         aria-label={`Volatility smile for ${slices.map((s) => expiryLabel(s.expiry)).join(', ')}`}
-        onPointerMove={(e) => setHx(e.clientX - e.currentTarget.getBoundingClientRect().left)}
-        onPointerLeave={() => setHx(null)}
+        {...scrub.plot}
       >
         <defs>
           <clipPath id={clipId}>
@@ -101,17 +102,17 @@ function Chart({ slices, focus, model, focusRef }: { slices: Slice[]; focus: Sli
         {yt.map((t) => (
           <g key={`y${t}`}>
             <line x1={PAD.l} x2={PAD.l + iw} y1={Y(t)} y2={Y(t)} stroke="var(--line)" strokeWidth={0.6} />
-            <text x={PAD.l - 6} y={Y(t) + 3.5} textAnchor="end" className="num" fontSize="10.5" fill="var(--muted)">
+            <text x={PAD.l - 6} y={Y(t) + 3.5} textAnchor="end" className="num chart-tick">
               {t.toFixed(0)}%
             </text>
           </g>
         ))}
         {kt.map((k) => (
           <g key={`k${k}`}>
-            <text x={X(k)} y={H - 20} textAnchor="middle" className="num" fontSize="10.5" fill="var(--muted)">
+            <text x={X(k)} y={H - 20} textAnchor="middle" className="num chart-tick">
               {int(Math.round(strikeAt(k) / 100) * 100)}
             </text>
-            <text x={X(k)} y={H - 6} textAnchor="middle" className="num" fontSize="10" fill="var(--faint)">
+            <text x={X(k)} y={H - 6} textAnchor="middle" className="num chart-tick">
               {k === 0 ? 'ATM' : signed(k, 2)}
             </text>
           </g>
@@ -160,14 +161,14 @@ function Chart({ slices, focus, model, focusRef }: { slices: Slice[]; focus: Sli
               if (!inY(end.iv)) return null;
               const left = X(end.x) < PAD.l + iw / 2;
               return (
-                <text key={`l${i}`} x={X(end.x) + (left ? 4 : -4)} y={Y(end.iv) - 5} textAnchor={left ? 'start' : 'end'} fontSize="10" fill="var(--accent)" fillOpacity={0.7}>
+                <text key={`l${i}`} x={X(end.x) + (left ? 4 : -4)} y={Y(end.iv) - 5} textAnchor={left ? 'start' : 'end'} fill="var(--accent)" fillOpacity={0.7} className="chart-tick">
                   extrapolated
                 </text>
               );
             })}
         </g>
         {sviRefOn && focus.fit && Y(sviAt(focus, labelK)) > PAD.t + 10 && (
-          <text x={X(labelK) - 4} y={Y(sviAt(focus, labelK)) - 6} textAnchor="end" fontSize="10" fill="var(--fg)" fillOpacity={0.8} pointerEvents="none">
+          <text x={X(labelK) - 4} y={Y(sviAt(focus, labelK)) - 6} textAnchor="end" fill="var(--fg)" fillOpacity={0.8} pointerEvents="none" className="chart-tick">
             SVI reference (&lt;{focusRef?.minDays ?? 7}d)
           </text>
         )}
@@ -179,7 +180,7 @@ function Chart({ slices, focus, model, focusRef }: { slices: Slice[]; focus: Sli
         )}
       </svg>
       {near && (
-        <div className="pointer-events-none absolute top-2 z-10 rounded-md border border-line-strong bg-raised px-2 py-1.5 text-[12px] shadow-pop" style={{ left: Math.min(w - 190, Math.max(PAD.l, X(near.k) + 12)) }}>
+        <ChartTip x={X(near.k)} width={w} min={PAD.l} top={8}>
           <div className="num text-fg">
             {int(near.strike)} {near.isCall ? 'call' : 'put'} <span className="text-muted">({expiryLabel(focus.expiry)})</span>
           </div>
@@ -203,7 +204,7 @@ function Chart({ slices, focus, model, focusRef }: { slices: Slice[]; focus: Sli
               {nearModel.toFixed(2)}%
             </div>
           )}
-        </div>
+        </ChartTip>
       )}
     </div>
   );
@@ -237,21 +238,13 @@ export function SmilePanel({
   const ef = f ? fits.find((x) => x.expiry === f.expiry) : undefined;
   const fRef = f ? refs.get(f.expiry) : undefined;
   const notice = notCalibratedText(ef, model?.min_days, fRef);
-  /** Removes a chip and keeps keyboard focus in the chip row. */
-  const removeChip = (c: string, el: HTMLElement | null) => {
-    const row = el?.closest('[data-chip-row]');
-    const chips = row ? Array.from(row.querySelectorAll<HTMLButtonElement>('button[data-chip]')) : [];
-    const i = chips.findIndex((b) => b.dataset.chip === c);
-    remove(c);
-    if (el && document.activeElement === el) (chips[i + 1] ?? chips[i - 1])?.focus();
-  };
   return (
     <Panel
       className="h-full"
       bodyClassName="flex flex-col"
       title="Smile"
       actions={
-        <span className="flex items-center gap-2 text-[12px] text-muted">
+        <span className="flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 text-[12px] text-muted">
           <span className="inline-flex items-center gap-1"><span className="size-2 rounded-full bg-call" />Calls</span>
           <span className="inline-flex items-center gap-1"><span className="size-2 rounded-full bg-put" />Puts</span>
           <span className="inline-flex items-center gap-1"><span className="inline-block h-0.5 w-3 bg-fg" />SVI fit</span>
@@ -274,46 +267,19 @@ export function SmilePanel({
             const focused = on && s.expiry === f?.expiry;
             const label = expiryLabel(s.expiry);
             return (
-              <span key={s.expiry} className={cx('inline-flex h-6 items-center rounded-[5px] border', on ? (focused ? 'border-accent bg-raised text-fg' : 'border-line-strong bg-raised text-fg') : 'border-line text-muted hover:text-fg')}>
-                <button
-                  type="button"
-                  data-chip={s.expiry}
-                  aria-pressed={on}
-                  aria-current={focused || undefined}
-                  aria-keyshortcuts={on ? 'Delete Backspace' : undefined}
-                  title={on ? (focused ? `${label} is focused. Right-click or Delete to remove it.` : `Focus ${label}. Right-click or Delete to remove it.`) : `Add ${label} to the chart`}
-                  onClick={() => setFocus(s.expiry)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    if (on) removeChip(s.expiry, e.currentTarget);
-                  }}
-                  onKeyDown={(e) => {
-                    if (on && (e.key === 'Delete' || e.key === 'Backspace')) {
-                      e.preventDefault();
-                      removeChip(s.expiry, e.currentTarget);
-                    }
-                  }}
-                  className={cx('num h-full px-2 text-[12px]', on && 'pr-1')}
-                >
-                  {label}
-                </button>
-                {on && (
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    aria-label={`Remove ${label} from the chart`}
-                    title={`Remove ${label}`}
-                    onClick={() => remove(s.expiry)}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      remove(s.expiry);
-                    }}
-                    className="flex h-full items-center pr-1.5 pl-0.5 text-[13px] leading-none text-muted hover:text-fg"
-                  >
-                    ×
-                  </button>
-                )}
-              </span>
+              <Chip
+                key={s.expiry}
+                id={s.expiry}
+                on={on}
+                focused={focused}
+                title={on ? (focused ? `${label} is focused. Right-click or Delete to remove it.` : `Focus ${label}. Right-click or Delete to remove it.`) : `Add ${label} to the chart`}
+                removeLabel={`Remove ${label} from the chart`}
+                onClick={() => setFocus(s.expiry)}
+                onRemove={() => remove(s.expiry)}
+                className="num"
+              >
+                {label}
+              </Chip>
             );
           })}
         <span className="text-[11px] text-faint">Quotes: focused expiry</span>
@@ -325,7 +291,7 @@ export function SmilePanel({
           <div className="flex min-h-0 flex-1 flex-col px-1 pt-1">
             {/* Above the plot, so it never covers a point. */}
             {notice && (
-              <p data-smile-notice className="truncate px-2 pb-0.5 text-[11px] text-muted" title={notice}>
+              <p data-smile-notice className="px-2 pb-0.5 text-[11px] text-muted md:truncate" title={notice}>
                 {notice}
               </p>
             )}

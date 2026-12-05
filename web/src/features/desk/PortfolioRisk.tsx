@@ -1,9 +1,9 @@
 import { useMemo } from 'react';
 import { int, money, signed } from '../../lib/format';
 import { InfoTip, Panel, Stat } from '../../ui/primitives';
-import { cx, signTone } from '../../ui/util';
+import { PIN, cx, signTone } from '../../ui/util';
 import type { BookStats } from './bookStats';
-import { useElementWidth } from '../builder/useElementWidth';
+import { useChartSize, useScrollFade } from '../../ui/chart';
 
 /** Below this panel width each underlying is a block of stats instead of a table row. */
 const TABLE_MIN = 600;
@@ -11,7 +11,8 @@ const TABLE_MIN = 600;
 const TH = 'px-2 py-1 text-[11px] font-normal text-muted whitespace-nowrap';
 
 export function PortfolioRisk({ stats, className }: { stats: BookStats[]; className?: string }) {
-  const [wrap, width] = useElementWidth<HTMLDivElement>();
+  const [wrap, { w: width }] = useChartSize<HTMLDivElement>();
+  const scroller = useScrollFade<HTMLDivElement>();
   const compact = width > 0 && width < TABLE_MIN;
   const rows = useMemo(() => {
     const by = new Map<string, { u: string; books: number; spot: number; delta: number; deltaUsd: number; gammaUsd: number; vega: number; theta: number; pnl: number }>();
@@ -60,11 +61,11 @@ export function PortfolioRisk({ stats, className }: { stats: BookStats[]; classN
             ))}
           </div>
         ) : (
-          <div className="relative overflow-x-auto">
+          <div ref={scroller} className="od-fade-r relative overflow-x-auto">
             <table className="w-full min-w-[620px] border-collapse text-[13px]">
               <thead>
                 <tr className="border-b border-line">
-                  <th className={cx(TH, 'text-left')}>Underlying</th>
+                  <th className={cx(PIN, TH, 'bg-panel text-left')}>Underlying</th>
                   <th className={cx(TH, 'text-right')}>Books</th>
                   <th className={cx(TH, 'text-right')}>Delta (coins)</th>
                   <th className={cx(TH, 'text-right')}>Delta (USD)</th>
@@ -77,7 +78,7 @@ export function PortfolioRisk({ stats, className }: { stats: BookStats[]; classN
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.u} className="border-b border-line/60">
-                    <td className="px-2 py-1 font-medium">{r.u}</td>
+                    <td className={cx(PIN, 'bg-panel px-2 py-1 font-medium')}>{r.u}</td>
                     <td className="num px-2 py-1 text-right text-muted">{r.books}</td>
                     <td className="num px-2 py-1 text-right">{signed(r.delta)}</td>
                     <td className="num px-2 py-1 text-right">{money(r.deltaUsd, { sign: true })}</td>

@@ -3,6 +3,12 @@ export function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(' ');
 }
 
+/**
+ * The first column of a wide table, pinned while the rest scrolls sideways (with useScrollFade and od-fade-r). Give it
+ * an opaque background so the scrolled cells pass under it: bg-panel, or bg-inherit from a row with an opaque tint.
+ */
+export const PIN = 'sticky left-0 z-[1]';
+
 const HEAT_VARS = ['--heat-0', '--heat-1', '--heat-2', '--heat-3', '--heat-4'];
 
 /**
