@@ -35,7 +35,7 @@ function TradeSize() {
           if (e.key === 'Enter') commit();
           if (e.key === 'Escape') setDraft(null);
         }}
-        className="num h-7 w-20 rounded-[5px] border border-line bg-bg px-2 text-right text-[13px] outline-none focus:border-accent"
+        className="num h-7 w-20 rounded-[5px] border border-line bg-bg px-2 text-right text-[13px] outline-none focus:border-accent coarse:h-10"
       />
       <span className="text-[12px] text-muted">{underlying} contracts</span>
     </div>
@@ -87,7 +87,7 @@ export default function SettingsPage() {
           </SettingRow>
           <SettingRow
             label="Simulated trade size"
-            hint="How much each click on a bid or ask, each buy / sell button and the b / s keys adds to the book. Snapped to the exchange step (BTC 0.1, ETH 1). The Size box in the Markets chain toolbar changes the same setting."
+            hint="How much each click on a bid or ask, each buy / sell button and the b / s keys adds to the book. Snapped to the exchange step (BTC 0.1, ETH 1). The size box on the Markets page changes the same setting."
           >
             <TradeSize />
           </SettingRow>

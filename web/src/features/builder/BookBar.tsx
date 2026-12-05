@@ -204,7 +204,6 @@ export function BookBar() {
         label="Book actions"
         className="sm:hidden coarse:h-9 coarse:w-9"
         items={[
-          { label: 'Simulated', hint: 'Nothing here is sent to an exchange', onSelect: () => undefined, disabled: true },
           { label: 'New book', hint: 'Start an empty book; this one is kept', onSelect: () => createBook() },
           ...(empty
             ? []

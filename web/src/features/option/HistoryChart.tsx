@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { niceTicks } from '../builder/logic';
-import { Button, ChartTip, Chip, Empty, InfoTip, Panel, Pill } from '../../ui/primitives';
+import { Button, ChartTip, Chip, Empty, HIT_40, InfoTip, Panel, Pill } from '../../ui/primitives';
 import { cx } from '../../ui/util';
 import { COARSE, RANGES, RANGE_MINUTES, domainOf, fetchRange, timeTick, timeTicks, valueOf, type Point, type Range, type Series } from './history';
 import { IV_SD_FLOOR, RELIABLE_SAMPLES, band, statsLevel, windowStats, zOf, zText, type WindowStats } from './zscore';
@@ -411,7 +411,7 @@ export default function HistoryChart({ name, tone, className }: { name: string; 
             disabled={loading || !available.has(r)}
             aria-label={`${r}, ${COARSE[r] ? 'hourly' : '1-minute'} samples`}
             onClick={() => setRange(r)}
-            className={cx('num h-5 rounded-[3px] px-1.5 text-[12px] disabled:opacity-35 coarse:min-h-[24px]', active === r ? 'bg-raised text-fg shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'text-muted hover:text-fg')}
+            className={cx('num h-5 rounded-[3px] px-1.5 text-[12px] disabled:opacity-35 coarse:min-h-[24px]', HIT_40, active === r ? 'bg-raised text-fg shadow-[inset_0_0_0_1px_var(--line-strong)]' : 'text-muted hover:text-fg')}
           >
             {r}
           </button>

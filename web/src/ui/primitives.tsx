@@ -25,6 +25,12 @@ const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
  */
 export const HIT_40 =
   "coarse:relative coarse:before:absolute coarse:before:top-1/2 coarse:before:left-1/2 coarse:before:h-[max(100%,40px)] coarse:before:w-[max(100%,40px)] coarse:before:-translate-x-1/2 coarse:before:-translate-y-1/2 coarse:before:content-['']";
+/**
+ * Lifts a control's visible content above every HIT_40 area on a touch screen. Neighbouring areas overlap (stacked rows,
+ * an (i) beside a guide link), and the later one in the page would otherwise take taps aimed at the earlier control's
+ * own icon or text. Put it on the visible child, not on the control.
+ */
+export const HIT_TOP = 'coarse:relative coarse:z-[1]';
 
 export function Button({
   variant = 'default',
@@ -349,7 +355,7 @@ export function InfoTip({ text, label = 'More info', className, children }: { te
         )}
       >
         {/* The truncation lives on an inner box: overflow on the button itself would clip its tap area. */}
-        {children ? <span className="block truncate">{children}</span> : <span className="grid size-[14px] place-items-center rounded-full border border-line-strong">i</span>}
+        {children ? <span className={cx('block truncate', HIT_TOP)}>{children}</span> : <span className={cx('grid size-[14px] place-items-center rounded-full border border-line-strong', HIT_TOP)}>i</span>}
       </button>
       {/* Always in the DOM (hidden when closed) so aria-describedby resolves; moved to <body> to sit above everything. */}
       {createPortal(

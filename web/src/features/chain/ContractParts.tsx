@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useOptionMap } from '../../data/hooks';
 import { IconStar } from '../../ui/icons';
 import { Term } from '../../ui/data';
-import { Button, InfoTip } from '../../ui/primitives';
+import { Button, HIT_40, InfoTip } from '../../ui/primitives';
 import { cx, signTone } from '../../ui/util';
 import { coin, compactQty, money, price } from '../../lib/format';
 import { MIN_QTY, askUsd, bidUsd, shownIv, spreadPct } from '../../lib/options';
@@ -27,7 +27,7 @@ export function WatchStar({ instrument, className }: { instrument: string; class
         e.stopPropagation();
         toggle(instrument);
       }}
-      className={cx('grid size-6 place-items-center rounded-[4px] hover:bg-raised', on ? 'text-warn' : 'text-faint hover:text-fg', className)}
+      className={cx('grid size-6 place-items-center rounded-[4px] hover:bg-raised', HIT_40, on ? 'text-warn' : 'text-faint hover:text-fg', className)}
     >
       <IconStar filled={on} />
     </button>

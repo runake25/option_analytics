@@ -126,8 +126,8 @@ function Totals() {
   );
 }
 
-/** One option leg. */
-function LegRow({ l, selected, unit, onFocusLeg }: { l: PricedLeg; selected: boolean; unit: 'usd' | 'coin'; onFocusLeg?: (o: OptionData) => void }) {
+/** One option leg. `fresh` slides it in: only legs added while the cart is open, not ones already there on arrival. */
+function LegRow({ l, selected, fresh, unit, onFocusLeg }: { l: PricedLeg; selected: boolean; fresh: boolean; unit: 'usd' | 'coin'; onFocusLeg?: (o: OptionData) => void }) {
   const remove = useWorkspace((s) => s.removeLeg);
   const flip = useWorkspace((s) => s.flipLeg);
   const o = l.o;
@@ -136,7 +136,7 @@ function LegRow({ l, selected, unit, onFocusLeg }: { l: PricedLeg; selected: boo
   const label = `${chipDate(o.expiration)} ${int(o.strike)} ${kind}`;
   const prem = (usd: number) => (unit === 'coin' ? coin(usd / o.underlying_price) : price(usd, o.underlying));
   return (
-    <tr aria-current={selected ? 'true' : undefined} className={cx('od-row-in group border-b border-line/60 align-top', selected && 'bg-raised shadow-[inset_2px_0_0_var(--accent)]')}>
+    <tr aria-current={selected ? 'true' : undefined} className={cx('group border-b border-line/60 align-top', fresh && 'od-row-in', selected && 'bg-raised shadow-[inset_2px_0_0_var(--accent)]')}>
       <td colSpan={4} className="px-2 py-1">
         <div className="flex h-6 items-center gap-1.5 coarse:h-[40px] coarse:gap-1">
           <button
@@ -186,6 +186,7 @@ export function Cart({ onFocusLeg, selected, chainUnderlying }: { onFocusLeg?: (
   const clear = useWorkspace((s) => s.clearLegs);
   const setPref = useWorkspace((s) => s.setPref);
   const total = book?.legs.length ?? 0;
+  const [onArrival] = useState(() => new Set(book?.legs.map((l) => l.instrument)));
   const n = b.priced.length + b.perps.length;
   const elsewhere = Math.max(0, total - n);
   const be = b.analysis?.breakevens ?? [];
@@ -248,7 +249,7 @@ export function Cart({ onFocusLeg, selected, chainUnderlying }: { onFocusLeg?: (
                 );
               })}
               {b.priced.map((l) => (
-                <LegRow key={l.instrument} l={l} selected={l.instrument === selected} unit={unit} onFocusLeg={onFocusLeg} />
+                <LegRow key={l.instrument} l={l} selected={l.instrument === selected} fresh={!onArrival.has(l.instrument)} unit={unit} onFocusLeg={onFocusLeg} />
               ))}
             </tbody>
           </table>

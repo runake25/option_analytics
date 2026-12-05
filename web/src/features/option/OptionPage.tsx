@@ -106,9 +106,17 @@ function Detail({ o }: { o: OptionData }) {
         <div className="flex min-w-0 flex-[1_1_18rem] flex-col">
           <BackLink />
           <div className="mt-0.5 flex items-start gap-2">
-            <h1 className="min-w-0 text-[16px] leading-snug font-semibold">
-              {COIN_NAME[o.underlying] ?? o.underlying} <span className={call ? 'text-call' : 'text-put'}>{call ? 'call' : 'put'}</span>
-              <span className="num"> · {money(o.strike)} strike · expires {expiryDate(o.expiration)}</span>
+            {/* Three parts that wrap whole, in one font: no separator is left dangling at the end of a line. */}
+            <h1 className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 text-[16px] leading-snug font-semibold">
+              <span>
+                {COIN_NAME[o.underlying] ?? o.underlying} <span className={call ? 'text-call' : 'text-put'}>{call ? 'call' : 'put'}</span>
+              </span>
+              <span className="tabular-nums">
+                {money(o.strike)} <span className="font-normal text-muted">strike</span>
+              </span>
+              <span>
+                <span className="font-normal text-muted">expires</span> {expiryDate(o.expiration)}
+              </span>
             </h1>
             <WatchStar instrument={o.instrument_name} className="mt-px shrink-0" />
           </div>

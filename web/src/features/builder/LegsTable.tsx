@@ -5,7 +5,7 @@ import { MIN_QTY } from '../../lib/options';
 import { legLabel, LINEAR_STEP, linearPnlSinceEntry, type Leg, type PricedLeg, type PricedLinear } from '../../position/model';
 import type { OptionData } from '../../types';
 import { normalizeQty, underlyingOf, useWorkspace } from '../../store/workspace';
-import { Button, InfoTip, Pill } from '../../ui/primitives';
+import { Button, HIT_40, InfoTip, Pill } from '../../ui/primitives';
 import { cx, signTone } from '../../ui/util';
 import { useChartSize } from '../../ui/chart';
 
@@ -29,7 +29,7 @@ function QtyCell({ leg, o }: { leg: Leg; o?: OptionData }) {
   return (
     <div className="flex flex-col items-end">
       <div className="inline-flex items-center rounded-[5px] border border-line bg-bg">
-        <button type="button" aria-label={`Decrease size of ${legLabel(leg.instrument)}`} className="h-6 w-6 shrink-0 text-muted hover:text-fg" onClick={() => apply(o ? normalizeQty(o.underlying, leg.qty - step) : Math.max(min, +(leg.qty - step).toFixed(3)))}>
+        <button type="button" aria-label={`Decrease size of ${legLabel(leg.instrument)}`} className={cx('h-6 w-6 shrink-0 text-muted hover:text-fg', HIT_40)} onClick={() => apply(o ? normalizeQty(o.underlying, leg.qty - step) : Math.max(min, +(leg.qty - step).toFixed(3)))}>
           −
         </button>
         <input
@@ -44,7 +44,7 @@ function QtyCell({ leg, o }: { leg: Leg; o?: OptionData }) {
             if (e.key === 'Escape') setDraft(null);
           }}
         />
-        <button type="button" aria-label={`Increase size of ${legLabel(leg.instrument)}`} className="h-6 w-6 shrink-0 text-muted hover:text-fg" onClick={() => apply(leg.qty + step)}>
+        <button type="button" aria-label={`Increase size of ${legLabel(leg.instrument)}`} className={cx('h-6 w-6 shrink-0 text-muted hover:text-fg', HIT_40)} onClick={() => apply(leg.qty + step)}>
           +
         </button>
       </div>

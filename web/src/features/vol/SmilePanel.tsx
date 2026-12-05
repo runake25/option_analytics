@@ -110,11 +110,12 @@ function Chart({ slices, focus, model, focusRef }: { slices: Slice[]; focus: Sli
         ))}
         {kt.map((k) => (
           <g key={`k${k}`}>
-            <text x={X(k)} y={twoRows ? H - 20 : H - 6} textAnchor="middle" className="num chart-tick">
+            {/* A tick near the right edge ends at it instead of centring past it. */}
+            <text x={X(k)} y={twoRows ? H - 20 : H - 6} textAnchor={X(k) > PAD.l + iw - 28 ? 'end' : 'middle'} className="num chart-tick">
               {int(Math.round(strikeAt(k) / 100) * 100)}
             </text>
             {twoRows && (
-              <text x={X(k)} y={H - 6} textAnchor="middle" className="num chart-tick">
+              <text x={X(k)} y={H - 6} textAnchor={X(k) > PAD.l + iw - 28 ? 'end' : 'middle'} className="num chart-tick">
                 {k === 0 ? 'ATM' : signed(k, 2)}
               </text>
             )}
