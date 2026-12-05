@@ -46,8 +46,24 @@ type Ticker struct {
 	} `json:"stats"`
 }
 
+// Quote is the payload of Deribit's real-time quote.{instrument} channel: the
+// best bid and ask, unaggregated. An empty side arrives as price 0 and amount 0
+// (or null, which decodes to the same).
+type Quote struct {
+	InstrumentName string  `json:"instrument_name"`
+	Timestamp      int64   `json:"timestamp"` // exchange time, unix ms
+	BestBidPrice   float64 `json:"best_bid_price"`
+	BestBidAmount  float64 `json:"best_bid_amount"`
+	BestAskPrice   float64 `json:"best_ask_price"`
+	BestAskAmount  float64 `json:"best_ask_amount"`
+}
+
 type entry struct {
 	opt types.OptionState
+	// quoteTS is the exchange time of the quotes now in opt. Tickers and quote
+	// messages both carry quotes and can arrive out of order across connections;
+	// the newest exchange time wins, never the latest arrival.
+	quoteTS int64
 }
 
 // Store is safe for concurrent use.
@@ -200,8 +216,11 @@ func (s *Store) ApplyTicker(t *Ticker) {
 	}
 	o := &e.opt
 	o.MarkPrice, o.MarkIV = t.MarkPrice, t.MarkIV
-	o.BidPrice, o.BidSize = t.BestBidPrice, sideSize(t.BestBidPrice, t.BestBidAmount)
-	o.AskPrice, o.AskSize = t.BestAskPrice, sideSize(t.BestAskPrice, t.BestAskAmount)
+	if t.Timestamp >= e.quoteTS {
+		e.quoteTS = t.Timestamp
+		o.BidPrice, o.BidSize = t.BestBidPrice, sideSize(t.BestBidPrice, t.BestBidAmount)
+		o.AskPrice, o.AskSize = t.BestAskPrice, sideSize(t.BestAskPrice, t.BestAskAmount)
+	}
 	o.OpenInterest, o.VolumeUSD = t.OpenInterest, t.Stats.VolumeUSD
 	if t.UnderlyingPrice > 0 {
 		o.UnderlyingPrice = t.UnderlyingPrice
@@ -212,6 +231,26 @@ func (s *Store) ApplyTicker(t *Ticker) {
 	}
 	s.recomputeLocked(e)
 	s.quoteIVLocked(e, o.UnderlyingPrice)
+}
+
+// ApplyQuote applies a real-time best bid/ask. It is ignored when the option's
+// quotes already come from a later exchange time, so a stale ticker or a quote
+// that overtook a newer one on another connection cannot move quotes backwards.
+// Bid/ask IV is re-solved on the option's current forward and mark IV.
+func (s *Store) ApplyQuote(q *Quote) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.entries[q.InstrumentName]
+	if !ok || q.Timestamp < e.quoteTS {
+		return
+	}
+	e.quoteTS = q.Timestamp
+	o := &e.opt
+	o.BidPrice, o.BidSize = q.BestBidPrice, sideSize(q.BestBidPrice, q.BestBidAmount)
+	o.AskPrice, o.AskSize = q.BestAskPrice, sideSize(q.BestAskPrice, q.BestAskAmount)
+	s.touchLocked(q.Timestamp)
+	s.quoteIVLocked(e, o.UnderlyingPrice)
+	s.markDirtyLocked(o.InstrumentName)
 }
 
 // sideSize is the resting size of one side, 0 when that side is empty.
@@ -324,6 +363,10 @@ func (s *Store) removeLocked(name string) {
 	s.removed[name] = struct{}{}
 }
 
+func (s *Store) markDirtyLocked(name string) {
+	s.dirty[name] = struct{}{}
+}
+
 func (s *Store) touchLocked(tsMillis int64) {
 	if t := time.UnixMilli(tsMillis); t.After(s.lastData) {
 		s.lastData = t
@@ -368,5 +411,5 @@ func (s *Store) recomputeLocked(e *entry) {
 			o.PriceDeviationPct = o.PriceDeviationAbs / o.TheoreticalPrice * 100
 		}
 	}
-	s.dirty[o.InstrumentName] = struct{}{}
+	s.markDirtyLocked(o.InstrumentName)
 }

@@ -271,3 +271,142 @@ func TestApplyTickerIgnoresUntrackedAndUnpriced(t *testing.T) {
 		t.Errorf("priced %d, lastData %v: ignored tickers must not count as data", priced, last)
 	}
 }
+
+func loadQuote(t *testing.T, file string) *Quote {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/" + file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var q Quote
+	if err := json.Unmarshal(raw, &q); err != nil {
+		t.Fatal(err)
+	}
+	return &q
+}
+
+func option(t *testing.T, s *Store) types.OptionState {
+	t.Helper()
+	opts, _ := s.GetOptions(context.Background(), "", "")
+	if len(opts) != 1 {
+		t.Fatalf("want 1 priced option, got %d", len(opts))
+	}
+	return *opts[0]
+}
+
+func TestApplyQuoteUpdatesQuotesSizesAndIV(t *testing.T) {
+	tk := loadTicker(t, "ticker_eth_two_sided.json")
+	s := tickerStore(t, tk)
+	s.ApplyTicker(tk)
+	s.Drain()
+
+	q := &Quote{InstrumentName: tk.InstrumentName, Timestamp: tk.Timestamp + 40,
+		BestBidPrice: tk.BestBidPrice + 0.002, BestBidAmount: 11, BestAskPrice: tk.BestAskPrice, BestAskAmount: 0}
+	before := option(t, s)
+	s.ApplyQuote(q)
+
+	c := s.Drain()
+	if len(c.Options) != 1 {
+		t.Fatalf("a quote should publish the option: %d changes", len(c.Options))
+	}
+	o := c.Options[0]
+	if o.BidPrice != q.BestBidPrice || o.BidSize != 11 || o.AskSize != 0 {
+		t.Errorf("quote not applied: %v x %v / %v x %v", o.BidPrice, o.BidSize, o.AskPrice, o.AskSize)
+	}
+	if o.BidIV <= before.BidIV {
+		t.Errorf("bid IV %.3f should rise with a higher bid (was %.3f)", o.BidIV, before.BidIV)
+	}
+	if o.MarkPrice != before.MarkPrice || o.UnderlyingPrice != before.UnderlyingPrice || o.Delta != before.Delta {
+		t.Errorf("a quote must not touch mark, forward or Greeks")
+	}
+}
+
+func TestEmptyQuoteSideZeroesSizeAndIV(t *testing.T) {
+	q := loadQuote(t, "quote_eth_6000c_no_bid.json")
+	tk := loadTicker(t, "ticker_eth_no_bid.json")
+	if q.InstrumentName != tk.InstrumentName {
+		t.Fatalf("fixtures disagree: %s vs %s", q.InstrumentName, tk.InstrumentName)
+	}
+	s := tickerStore(t, tk)
+	tk.BestBidPrice, tk.BestBidAmount = 0.0001, 5 // the ticker still shows a bid
+	s.ApplyTicker(tk)
+	s.ApplyQuote(q) // the newer quote says the bid is gone
+
+	o := option(t, s)
+	if o.BidPrice != 0 || o.BidSize != 0 || o.BidIV != 0 {
+		t.Errorf("empty bid: price %v size %v iv %v, want 0", o.BidPrice, o.BidSize, o.BidIV)
+	}
+	if o.AskPrice != q.BestAskPrice || o.AskSize != q.BestAskAmount {
+		t.Errorf("ask %v x %v, want %v x %v", o.AskPrice, o.AskSize, q.BestAskPrice, q.BestAskAmount)
+	}
+}
+
+// Newest exchange time wins, whichever source delivers it and whenever it arrives.
+func TestQuotesFollowExchangeTimeNotArrivalOrder(t *testing.T) {
+	q := loadQuote(t, "quote_eth_6000c_no_bid.json")
+	tk := loadTicker(t, "ticker_eth_no_bid.json")
+	s := tickerStore(t, tk)
+
+	// A newer quote lands first.
+	s.ApplyQuote(q)
+
+	// A ticker stamped earlier than that quote arrives afterwards with other quotes.
+	old := *tk
+	old.Timestamp = q.Timestamp - 500
+	old.MarkPrice, old.UnderlyingPrice = 0.0009, tk.UnderlyingPrice+7
+	old.BestAskPrice, old.BestAskAmount = 0.0099, 1
+	s.ApplyTicker(&old)
+	o := option(t, s)
+	if o.AskPrice != q.BestAskPrice || o.AskSize != q.BestAskAmount {
+		t.Fatalf("older ticker overwrote the newer quote: ask %v x %v, want %v x %v", o.AskPrice, o.AskSize, q.BestAskPrice, q.BestAskAmount)
+	}
+	if o.MarkPrice != 0.0009 || o.UnderlyingPrice != old.UnderlyingPrice {
+		t.Errorf("the older ticker's mark and forward must still apply: mark %v forward %v", o.MarkPrice, o.UnderlyingPrice)
+	}
+
+	// An older quote after the newer one is ignored.
+	stale := *q
+	stale.Timestamp, stale.BestAskPrice = q.Timestamp-1, 0.0555
+	s.ApplyQuote(&stale)
+	if o := option(t, s); o.AskPrice != q.BestAskPrice {
+		t.Fatalf("stale quote applied: ask %v", o.AskPrice)
+	}
+
+	// A ticker newer than the quote replaces it; an equal timestamp also applies.
+	fresh := *tk
+	fresh.Timestamp = q.Timestamp + 1
+	fresh.BestAskPrice, fresh.BestAskAmount = 0.0011, 3
+	s.ApplyTicker(&fresh)
+	if o := option(t, s); o.AskPrice != 0.0011 || o.AskSize != 3 {
+		t.Fatalf("newer ticker did not replace the quote: %v x %v", o.AskPrice, o.AskSize)
+	}
+	tie := *q
+	tie.Timestamp = fresh.Timestamp
+	tie.BestAskPrice, tie.BestAskAmount = 0.0012, 4
+	s.ApplyQuote(&tie)
+	if o := option(t, s); o.AskPrice != 0.0012 || o.AskSize != 4 {
+		t.Fatalf("a quote at the same exchange time should apply: %v x %v", o.AskPrice, o.AskSize)
+	}
+}
+
+func TestQuoteIVReSolvedWhenAnOlderTickerMovesTheForward(t *testing.T) {
+	tk := loadTicker(t, "ticker_eth_two_sided.json")
+	s := tickerStore(t, tk)
+	s.ApplyTicker(tk)
+	s.ApplyQuote(&Quote{InstrumentName: tk.InstrumentName, Timestamp: tk.Timestamp + 100,
+		BestBidPrice: tk.BestBidPrice, BestBidAmount: 2, BestAskPrice: tk.BestAskPrice, BestAskAmount: 2})
+	before := option(t, s)
+
+	older := *tk
+	older.Timestamp -= 10
+	older.UnderlyingPrice = tk.UnderlyingPrice * 1.02
+	s.ApplyTicker(&older)
+
+	after := option(t, s)
+	if after.BidSize != 2 || after.BidPrice != tk.BestBidPrice {
+		t.Fatalf("quote changed: %+v", after)
+	}
+	if after.BidIV == before.BidIV {
+		t.Errorf("bid IV did not move with the new forward (%.3f)", after.BidIV)
+	}
+}
