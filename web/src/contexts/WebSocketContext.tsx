@@ -108,7 +108,10 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     function scheduleReconnect() {
       if (stopped) return;
       window.clearTimeout(reconnectTimer);
-      const delay = Math.min(MIN_RECONNECT_MS * 2 ** attempts, MAX_RECONNECT_MS);
+      // Jitter spreads the herd: after a server restart every tab would otherwise
+      // reconnect in the same few milliseconds and ask for a snapshot at once.
+      const ceiling = Math.min(MIN_RECONNECT_MS * 2 ** attempts, MAX_RECONNECT_MS);
+      const delay = ceiling * (0.5 + Math.random() * 0.5);
       attempts += 1;
       reconnectTimer = window.setTimeout(connect, delay);
     }
