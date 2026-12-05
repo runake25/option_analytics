@@ -180,17 +180,41 @@ export function download(name: string, text: string, type: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export const PARAM_INFO: Record<string, { label: string; meaning: string; vol?: boolean }> = {
-  v0: { label: 'v0', meaning: 'Current variance. Its square root is the instantaneous vol today.', vol: true },
-  kappa: { label: 'kappa', meaning: 'Speed at which variance reverts to its long-run level. Higher means shocks fade faster.' },
-  theta: { label: 'theta', meaning: 'Long-run variance. Its square root is the vol the model drifts toward.', vol: true },
-  sigma_v: { label: 'sigma_v (xi)', meaning: 'Volatility of volatility. Higher means more curvature in the smile.' },
-  xi: { label: 'xi', meaning: 'Volatility of volatility. Higher means more curvature in the smile.' },
-  rho: { label: 'rho', meaning: 'Correlation between spot and vol. Negative means vol rises when spot falls (put skew).' },
-  lambda: { label: 'lambda', meaning: 'Jump intensity: expected number of jumps per year.' },
-  mu_j: { label: 'mu_j', meaning: 'Average jump size (log). Negative means jumps tend to be down moves.' },
-  sigma_j: { label: 'sigma_j', meaning: 'Spread of jump sizes (log standard deviation).' },
+/** What each parameter means, read off its fitted value where the sign or size changes the reading. */
+export const PARAM_INFO: Record<string, { label: string; meaning: (v: number) => string; vol?: boolean }> = {
+  v0: { label: 'v₀', meaning: () => 'Current variance; √ is the instantaneous vol.', vol: true },
+  kappa: { label: 'κ', meaning: (v) => `Mean reversion of variance: a shock halves in ${((Math.LN2 / v) * 365).toFixed(0)} days.` },
+  theta: { label: 'θ', meaning: () => 'Long-run variance; √ is the vol it reverts to.', vol: true },
+  sigma_v: { label: 'σᵥ', meaning: () => 'Vol of vol: smile curvature.' },
+  xi: { label: 'ξ', meaning: () => 'Vol of vol: smile curvature.' },
+  rho: { label: 'ρ', meaning: (v) => (v < 0 ? 'Spot–vol correlation, negative: vol rises as spot falls (put skew).' : 'Spot–vol correlation, positive: vol rises with spot (call skew).') },
+  lambda: { label: 'λ', meaning: (v) => `Jump intensity: ${v.toFixed(1)} jumps a year expected.` },
+  mu_j: {
+    label: 'μ_J',
+    meaning: (v) => `Mean log jump, ${v >= 0 ? 'positive' : 'negative'}: jumps average ${(Math.abs(Math.expm1(v)) * 100).toFixed(1)}% ${v >= 0 ? 'up' : 'down'}.`,
+  },
+  sigma_j: { label: 'σ_J', meaning: () => 'Spread of jump sizes (log sd).' },
 };
+
+/** Calibration bounds, copied from internal/model/calibrate.go (lo/hi). A fitted value on one is a limit, not an estimate. */
+export const PARAM_BOUNDS: Record<string, [number, number]> = {
+  v0: [0.01, 4],
+  kappa: [0.1, 8],
+  theta: [0.01, 4],
+  sigma_v: [0.05, 3],
+  rho: [-0.9, 0.5],
+  lambda: [0, 10],
+  mu_j: [-0.5, 0.5],
+  sigma_j: [0.03, 1],
+};
+
+/** Which bound a fitted value sits on (within 0.1% of the range), or null when it is inside. */
+export function atBound(k: string, v: number): 'lower' | 'upper' | null {
+  const b = PARAM_BOUNDS[k];
+  if (!b || !Number.isFinite(v)) return null;
+  const tol = 1e-3 * (b[1] - b[0]);
+  return Math.abs(v - b[0]) < tol ? 'lower' : Math.abs(v - b[1]) < tol ? 'upper' : null;
+}
 export const PARAM_ORDER = ['v0', 'kappa', 'theta', 'sigma_v', 'xi', 'rho', 'lambda', 'mu_j', 'sigma_j'];
 
 export function orderedParams(m: ModelData | null): Array<[string, number]> {

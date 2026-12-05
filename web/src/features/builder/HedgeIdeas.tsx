@@ -56,19 +56,15 @@ export function HedgeIdeas({ ideas, whole, spot, at, book, previewId, onPreview,
     [ideas, whole, spot, at],
   );
 
-  if (!hasBook) return <p className="p-2.5 text-[12px] text-muted">Add option legs to see hedge ideas for this book.</p>;
-  if (!ideas.length) return <p className="p-2.5 text-[12px] text-muted">No hedge ideas for this book right now.</p>;
+  if (!hasBook) return <p className="p-2.5 text-[12px] text-muted">No option legs</p>;
+  if (!ideas.length) return <p className="p-2.5 text-[12px] text-muted">No hedge ideas</p>;
 
   return (
     <div className="@container">
       <p className="flex items-center gap-x-1.5 px-2.5 pt-1.5 pb-1 text-[11px] text-muted">
-        <span className="min-w-0 flex-1">Ranked by risk removed per dollar. Numbers are the book's after adding each idea. Preview to see one in Scenarios and on the payoff.</span>
-        <InfoTip text="Ideas come from the live chain with Black-76 greeks, or the calibrated model's deltas when available. Worst is the lowest P&L in the scenario grid on the date set under the payoff. Underlying / perp legs are added to the book as a perpetual position at the index." />
+        <span className="min-w-0 flex-1">By risk removed per $ · figures are the book after the hedge</span>
+        <InfoTip text="Ideas come from the live chain with Black-76 greeks, or the calibrated model's deltas when available. Delta, gamma and vega hedges are sized to cancel that exposure of the whole book, rounded to the exchange minimum; the gamma and vega hedges use the expiry that carries the exposure. Crash and rally protection is sized so the loss in a 20% move falls to half (or your cap). Worst is the lowest P&L in the scenario grid on the payoff date. Underlying / perp legs go in as a perpetual at the index." />
         <GuideLink anchor="hedges" />
-      </p>
-      <p className="px-2.5 pb-1.5 text-[11px] text-muted">
-        Sizes are computed, not fixed lots: delta, gamma and vega hedges are sized to cancel that exposure of the whole book (rounded to the exchange minimum). Crash and rally protection is sized so the
-        loss in a 20% move falls to half of the current loss (or your cap), so a small book can need a fractional size. Open the i beside an idea for its arithmetic.
       </p>
       <table className="w-full border-collapse text-[12px]">
         <thead>

@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLive } from '../data/hooks';
 import { dte, expiryLabel, int, pct, price } from '../lib/format';
-import { askUsd, bidUsd, parseQuery, searchOptions } from '../lib/options';
+import { askUsd, bidUsd, parseQuery, searchOptions, shownIv } from '../lib/options';
 import { useUi } from '../store/ui';
 import { useWorkspace } from '../store/workspace';
 import { modShortcut } from '../ui/platform';
@@ -93,6 +93,7 @@ export function CommandPalette() {
             {contracts.map((o) => {
               const b = bidUsd(o);
               const a = askUsd(o);
+              const iv = shownIv(o);
               return (
                 <Command.Item
                   key={o.instrument_name}
@@ -114,9 +115,9 @@ export function CommandPalette() {
                     {expiryLabel(o.expiration)} <span className="num text-faint">{dte(o.days_to_expiry)}</span>
                   </span>
                   <span className="num ml-auto hidden whitespace-nowrap text-muted sm:inline">
-                    {price(b)} / {price(a)}
+                    {price(b, o.underlying)} / {price(a, o.underlying)}
                   </span>
-                  <span className="num ml-auto w-[7ch] shrink-0 text-right sm:ml-0">{pct(o.mark_iv)}</span>
+                  <span className="num ml-auto w-[7ch] shrink-0 text-right sm:ml-0">{iv === null ? '—' : pct(iv)}</span>
                 </Command.Item>
               );
             })}

@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useExpiries, useLive, useOptionMap } from '../../data/hooks';
 import { getExpiryRef } from '../../lib/referenceStore';
 import { useModel } from '../../lib/useModel';
-import { buildChain, frontExpiry, liquidityScore, type Underlying } from '../../lib/options';
+import { buildChain, frontExpiry, liquidityScore, shownIv, type Underlying } from '../../lib/options';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { useMedia } from '../../lib/useMedia';
 import { useNow } from '../../lib/useNow';
@@ -13,14 +13,15 @@ import { Button, Empty, Kbd, Popover, Segmented, Panel } from '../../ui/primitiv
 import { cx } from '../../ui/util';
 import type { OptionData } from '../../types';
 import { ActiveTable } from './ActiveTable';
-import { CHAIN_HEAD_H, ChainTable, FORWARD_H, ROW_H, type Side } from './ChainTable';
+import { ChainTable, type Side } from './ChainTable';
 import { ExpiryFacts } from './ExpiryFacts';
 import { ExpirySmile } from './ExpirySmile';
 import { useSize } from './useSize';
 import { chainMinWidth, COLUMN_DEFS } from './columns';
-import { int, price } from '../../lib/format';
+import { deltaText, int, price } from '../../lib/format';
 import { ExpiryStrip } from './ExpiryStrip';
-import { expiryDate, expiryShort, nearTheMoney } from './shared';
+import { expectedMove } from './expiryStats';
+import { expiryDate, expiryShort, ivText, NEAR_SIGMAS, nearTheMoney, strikesWithin } from './shared';
 import { Cart } from './Cart';
 import { useChainKeys } from './useChainKeys';
 
@@ -78,9 +79,7 @@ function ColumnsPopover({ hidden }: { hidden: ChainColumn[] }) {
       <fieldset>
         <legend className="mb-1 px-1 text-[11px] text-muted">Shown on each side of the strike</legend>
         {hidden.length > 0 && (
-          <p className="mb-1 rounded bg-warn/10 px-1.5 py-1 text-[11px] text-fg">
-            {hidden.map((c) => COLUMN_DEFS[c].label).join(', ')} {hidden.length === 1 ? 'is' : 'are'} hidden so the ladder fits without sideways scrolling. Widen the window or close the side panel to bring {hidden.length === 1 ? 'it' : 'them'} back.
-          </p>
+          <p className="mb-1 rounded bg-warn/10 px-1.5 py-1 text-[11px] text-fg">Hidden to fit the width: {hidden.map((c) => COLUMN_DEFS[c].label).join(', ')}</p>
         )}
         <ul className="flex flex-col">
           {ALL_COLUMNS.map((c) => (
@@ -127,8 +126,9 @@ function useStoredFlag(key: string, fallback: boolean): [boolean, (v: boolean) =
   return [stored ?? fallback, set];
 }
 
-/** Strikes either side of the forward that "Near ATM" shows when the panel height is not known yet. */
+/** Strikes either side of the forward that "Near ATM" shows when the expiry has no ATM IV to size the window by. */
 const NEAR_DEFAULT = 10;
+const MS_PER_YEAR = 365 * 86_400_000;
 
 /** Columns given up first when the ladder is too narrow to show them all; delta, the one a trader reads, goes last. */
 const DROP_ORDER: ChainColumn[] = ['gamma', 'theta', 'vega', 'vol', 'mark', 'oi', 'iv', 'delta'];
@@ -187,20 +187,20 @@ function SelectionBar({ o, isMobile }: { o: OptionData | null; isMobile: boolean
             {expiryShort(o.expiration)} {int(o.strike)} {o.option_type === 'call' ? 'Call' : 'Put'}
           </span>
           <span className="num max-sm:hidden">
-            Mark <span className="text-fg">{price(o.mark_price_usd)}</span>
+            Mark <span className="text-fg">{price(o.mark_price_usd, o.underlying)}</span>
           </span>
           <span className="num max-sm:hidden">
-            IV <span className="text-fg">{o.mark_iv > 0 ? `${o.mark_iv.toFixed(1)}%` : '—'}</span>
+            IV <span className="text-fg">{ivText(shownIv(o))}</span>
           </span>
           <span className="num max-md:hidden">
-            Δ <span className="text-fg">{o.delta.toFixed(2).replace('-', '−')}</span>
+            Δ <span className="text-fg">{deltaText(o.delta)}</span>
           </span>
           <Link to={`/option/${encodeURIComponent(o.instrument_name)}`} className="group inline-flex items-center gap-1 text-accent hover:underline" title="History, Greeks and smile context for this contract">
             Contract page <span>→</span>
           </Link>
         </>
       ) : (
-        <span>Click a row to select a contract.</span>
+        <span>No contract selected</span>
       )}
       {!isMobile && (
         <span className="ml-auto flex items-center gap-2 whitespace-nowrap max-xl:hidden">
@@ -315,11 +315,15 @@ export function MarketsPage() {
     const row = chainAll.find((r) => r.call ?? r.put);
     return (row?.call ?? row?.put)?.underlying_price ?? 0;
   }, [chainAll]);
-  // "Near ATM" shows as many strikes around the forward as the chain panel has room for (at least 5 a side).
+  // "Near ATM" is sized by the market, not the panel: strikes within ±2σ of the forward, 1σ being this expiry's
+  // ATM-implied move. A 4-hour daily shows a handful of strikes, a quarterly most of the ladder.
   const [tabRef, tabSize] = useSize<HTMLDivElement>();
-  const fit = Math.floor((tabSize.h - CHAIN_HEAD_H - FORWARD_H) / ROW_H);
-  const nearCount = tabSize.h > 0 ? Math.max(11, fit) : 2 * NEAR_DEFAULT + 1;
-  const rows = useMemo(() => (prefs.strikeWindow === 'near' ? nearTheMoney(chainAll, forward, NEAR_DEFAULT, nearCount) : chainAll), [chainAll, forward, prefs.strikeWindow, nearCount]);
+  const move = summary ? expectedMove(forward, summary.atmIv, (summary.time - now) / MS_PER_YEAR) : null;
+  const nearHalf = move ? NEAR_SIGMAS * move.usd : 0;
+  const rows = useMemo(() => {
+    if (prefs.strikeWindow !== 'near') return chainAll;
+    return nearHalf > 0 ? strikesWithin(chainAll, forward, nearHalf) : nearTheMoney(chainAll, forward, NEAR_DEFAULT);
+  }, [chainAll, forward, prefs.strikeWindow, nearHalf]);
   const { ivLo, ivHi, maxOi } = useMemo(() => {
     let lo = Infinity;
     let hi = -Infinity;
@@ -327,9 +331,10 @@ export function MarketsPage() {
     for (const r of chainAll) {
       for (const o of [r.call, r.put]) {
         if (!o) continue;
-        if (o.mark_iv > 0) {
-          lo = Math.min(lo, o.mark_iv);
-          hi = Math.max(hi, o.mark_iv);
+        const iv = shownIv(o);
+        if (iv !== null) {
+          lo = Math.min(lo, iv);
+          hi = Math.max(hi, iv);
         }
         oi = Math.max(oi, o.open_interest ?? 0);
       }
@@ -457,7 +462,7 @@ export function MarketsPage() {
           value={prefs.strikeWindow}
           onChange={(v) => setPref('strikeWindow', v)}
           options={[
-            { value: 'near', label: 'Near ATM', title: `As many strikes either side of the forward as fit the panel. ${tracked}` },
+            { value: 'near', label: 'Near ATM', title: `Strikes within ±${NEAR_SIGMAS}σ of the forward${move ? ` (±${int(Math.round(NEAR_SIGMAS * move.usd))})` : ''}. ${tracked}` },
             { value: 'all', label: 'All strikes', title: tracked },
           ]}
         />
@@ -505,9 +510,7 @@ export function MarketsPage() {
   let content: ReactNode;
   if (offline) {
     content = (
-      <Empty title="Can't reach the market feed">
-        The live connection is down and no data has loaded yet. This page retries on its own; check that the backend is running or try again in a moment.
-      </Empty>
+      <Empty title="Can't reach the market feed">No data yet. Retrying.</Empty>
     );
   } else if (loading) {
     content = <ChainSkeleton />;
@@ -543,7 +546,7 @@ export function MarketsPage() {
         unit={prefs.unit}
         onSelect={onPick}
         empty={<Empty title={`No ${u} contracts`}>The feed has no contracts for {u} right now.</Empty>}
-        footnote={<span>. Sorted by 24h volume by default; click a header to re-sort. Order refreshes every 15 seconds.</span>}
+        footnote={<span>. By 24h premium traded; re-ranked every 15 s.</span>}
       />
     );
   } else {
@@ -556,9 +559,7 @@ export function MarketsPage() {
         onSelect={onPick}
         filterable={false}
         empty={
-          <Empty title="Your watchlist is empty">
-            Click the star on a contract in the Most active list to keep an eye on it here. Watched contracts from BTC and ETH both show.
-          </Empty>
+          <Empty title="Watchlist empty">Star contracts in Most active.</Empty>
         }
         footnote={missing > 0 ? <span>. {missing} watched contract{missing === 1 ? ' has' : 's have'} expired or fallen out of coverage.</span> : undefined}
       />
@@ -607,7 +608,7 @@ export function MarketsPage() {
     ) : (
       <div className="flex shrink-0 items-baseline gap-2 rounded-md border border-line bg-panel px-3 py-2">
         <h1 className="text-[13px] font-semibold">{view === 'watch' ? 'Watchlist' : `Most active ${u}`}</h1>
-        <p className="text-[12px] text-muted">{view === 'watch' ? 'Watched BTC and ETH contracts' : 'Every contract across expiries'}. The chain browses one expiry with its forward and smile.</p>
+        <p className="text-[12px] text-muted">{view === 'watch' ? 'BTC and ETH' : 'All expiries'}</p>
       </div>
     );
 

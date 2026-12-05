@@ -30,7 +30,7 @@ export function Residuals({ slice, expRef, className }: { slice: Slice | undefin
       }
     >
       {!slice || !rows.length ? (
-        <Empty title="No fitted expiry selected">Select a row in the surface or a chip in the smile.</Empty>
+        <Empty title="No expiry selected" />
       ) : (
         <table className="w-full border-collapse text-[12px]">
           <thead className="sticky top-0 z-[1] bg-panel">

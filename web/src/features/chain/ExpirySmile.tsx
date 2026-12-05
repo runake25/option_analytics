@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from 'react';
 import { int } from '../../lib/format';
-import type { ChainRow } from '../../lib/options';
+import { isFloorQuote, type ChainRow } from '../../lib/options';
 import { inSviBand, noReferenceText, sviRefIv, type ExpiryRef, type RefSource } from '../../lib/reference';
 import type { ModelInstrument } from '../../lib/useModel';
 import { useNow } from '../../lib/useNow';
@@ -88,7 +88,7 @@ export function ExpirySmile({ rows, forward, atmIv, time, expiryLabel, models, e
     const near = rows.filter((r) => Math.abs(r.strike - forward) <= span);
     for (const r of near.length >= 7 ? near : rows) {
       const q = r.strike >= forward ? (r.call ?? r.put) : (r.put ?? r.call);
-      if (!q || !(q.mark_iv > 0)) continue;
+      if (!q || !(q.mark_iv > 0) || isFloorQuote(q)) continue;
       const inst = models?.[q.instrument_name];
       // Reference IV, and whether the strike is inside the range the reference is calibrated on.
       let model: number | null = null;
@@ -252,7 +252,6 @@ export function ExpirySmile({ rows, forward, atmIv, time, expiryLabel, models, e
                 {!anyFit ? notice : source === 'svi' ? 'Outside the SVI reference range (|delta| under 0.05)' : 'Outside the calibrated range: model extrapolated'}
               </div>
             )}
-            <div className="mt-0.5 text-[11px] text-faint">Click to select</div>
           </div>
         )}
       </>
@@ -271,7 +270,7 @@ export function ExpirySmile({ rows, forward, atmIv, time, expiryLabel, models, e
           />
         </span>
       }
-      actions={<GuideLink anchor="smile" label="How to read it" />}
+      actions={<GuideLink anchor="smile" label="How to read the smile" />}
       bodyClassName="overflow-hidden flex flex-col"
     >
       <div className="shrink-0 px-2 pt-1.5">

@@ -108,7 +108,11 @@ const every = (r: ReturnType<typeof assessHealth>) => [...r.critical, ...r.suppo
   const writes = assessHealth(input(hist(() => {}, (m, k) => (m.persistence_worker!.errors_count = k))));
   ok(writes.tier === 'degraded', `new history write errors -> degraded (got ${writes.tier})`);
   const oldWrites = assessHealth(input(hist(() => {}, (m) => (m.persistence_worker!.errors_count = 4))));
-  ok(oldWrites.tier === 'watch', `earlier history write errors -> watch (got ${oldWrites.tier})`);
+  ok(oldWrites.tier === 'ok' && find(oldWrites.supporting, 'writes')?.tier === 'ok', `only earlier history write errors -> healthy, like Redis (got ${oldWrites.tier})`);
+  const oneOld = assessHealth(input(hist().slice(-1).map((x) => ({ ...x, m: { ...x.m, persistence_worker: { snapshots_written: 1, errors_count: 4 } } }))));
+  ok(find(oneOld.supporting, 'writes')?.tier === 'ok', `single reading, 4 errors in ~833 attempts -> healthy (got ${find(oneOld.supporting, 'writes')?.tier})`);
+  const oneBad = assessHealth(input(hist().slice(-1).map((x) => ({ ...x, m: { ...x.m, persistence_worker: { snapshots_written: 1, errors_count: 40 } } }))));
+  ok(find(oneBad.supporting, 'writes')?.tier === 'watch', `single reading, 40 errors in ~833 attempts -> watch (got ${find(oneBad.supporting, 'writes')?.tier})`);
   const slow = assessHealth(input(hist((m) => (m.latency.p99_us = 400_000))));
   ok(slow.tier === 'degraded', `p99 handling 400 ms -> degraded (got ${slow.tier})`);
   const gc = assessHealth(input(hist((m) => (m.go_runtime.gc_cpu_fraction = 0.07))));

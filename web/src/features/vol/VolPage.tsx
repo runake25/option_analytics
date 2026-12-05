@@ -13,6 +13,7 @@ import { download, surfaceCsv, surfaceJson } from './logic';
 import { useSlices } from './useSlices';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { useNow } from '../../lib/useNow';
+import { utcTime } from '../../lib/time';
 import { refsBySlice } from './fitQuality';
 
 export default function VolPage() {
@@ -69,9 +70,9 @@ export default function VolPage() {
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line bg-panel px-3 py-1.5">
         <h1 className="text-[14px] font-semibold">{u} volatility</h1>
         <span className="text-[12px] text-muted">
-          {fitted.length} fitted {fitted.length === 1 ? 'expiry' : 'expiries'}, refit {age < 2 ? 'just now' : `${age}s ago`} (at most every 5s).
+          SVI on {fitted.length} {fitted.length === 1 ? 'expiry' : 'expiries'}, refit {age < 2 ? 'just now' : `${age}s ago`}
         </span>
-        {model.fittedAt && <Pill tone="muted">Model fitted {model.fittedAt.toLocaleTimeString()}</Pill>}
+        {model.fittedAt && <Pill tone="muted">Bates fitted {utcTime(model.fittedAt)}</Pill>}
         <span className="ml-auto flex gap-1.5">
           <Button disabled={!fitted.length} onClick={() => download(`${u}-surface-${today()}.csv`, surfaceCsv(slices), 'text/csv')}>
             Download surface CSV

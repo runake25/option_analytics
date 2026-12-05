@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useLive, useOptionMap } from '../../data/hooks';
-import { int, money, moneyCompact, compactQty, pct } from '../../lib/format';
+import { fixed, int, money, moneyCompact, oiText, pct } from '../../lib/format';
 import { expiryTime, spreadPct } from '../../lib/options';
 import { BOOK_STALE_S, useBookAge } from '../../lib/useBookAge';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
@@ -49,7 +49,7 @@ function GreeksPanel({ o, className }: { o: OptionData; className?: string }) {
   const rows: Array<{ name: string; main: string; unit: string; sub?: string; tip: string }> = [
     {
       name: 'Delta (Black-76, mark IV)',
-      main: `${o.delta < 0 ? '−' : '+'}${Math.abs(o.delta).toFixed(3)} ${u}`,
+      main: `${fixed(o.delta, 3, { sign: true })} ${u}`,
       unit: 'delta',
       sub: `${money(o.delta * f, { sign: true })} of exposure`,
       tip: `Black-76 delta at the market's mark IV, a flat-vol delta. Price change per $1 move in ${u} (in ${u}), and that times the forward in dollars: how much ${u} this contract behaves like owning.`,
@@ -128,8 +128,8 @@ function Detail({ o }: { o: OptionData }) {
               <QuoteTable o={o} sizes={top ? { bid: top.bidSize, ask: top.askSize } : null} sizeTip={sizeTip} />
               <div className="mt-2 grid grid-cols-3 gap-2">
                 <Stat label="Spread" value={spread === null ? '—' : pct(spread * 100)} tone={spread !== null && spread >= 0.05 ? 'text-warn' : undefined} hint="Ask minus bid as a share of the midpoint. Shown in amber from 5%." />
-                <Stat label="Open interest" value={`${compactQty(o.open_interest)} ${o.underlying}`} />
-                <Stat label="24h volume" value={moneyCompact(o.volume_usd ?? 0)} />
+                <Stat label="Open interest" value={`${oiText(o.open_interest ?? 0, o.underlying)} ${o.underlying}`} />
+                <Stat label="24h premium" value={moneyCompact(o.volume_usd ?? 0)} />
               </div>
               <p className={`mt-2 truncate text-[11px] ${stale ? 'text-warn' : 'text-muted'}`} title="The order book refreshes about every 10 seconds; marks stream continuously.">
                 Bid/ask {bookAge === null ? '—' : bookAge < 2 ? 'just updated' : `${bookAge}s old`} · book refreshes every ~10 s

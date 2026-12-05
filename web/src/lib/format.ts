@@ -2,14 +2,14 @@ const usd0 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const usd2 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 const num1 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
-const num2 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** "$1,234.56" for small values, "$12,345" once the cents stop mattering. */
 export function money(v: number, opts: { sign?: boolean } = {}): string {
   if (!Number.isFinite(v)) return v > 0 ? 'Unlimited' : '−Unlimited';
   const abs = Math.abs(v);
   const body = abs >= 10_000 ? usd0.format(abs) : usd2.format(abs);
-  const sign = v < 0 ? '−' : opts.sign && v > 0 ? '+' : '';
+  // A value that rounds to $0.00 is unsigned, never "−$0.00".
+  const sign = abs < 0.005 ? '' : v < 0 ? '−' : opts.sign && v > 0 ? '+' : '';
   return `${sign}$${body}`;
 }
 
@@ -22,22 +22,57 @@ export function compactQty(v: number): string {
   return v < 1000 ? num1.format(v) : compact.format(v);
 }
 
-export function price(v: number | null | undefined): string {
-  if (v === null || v === undefined || !Number.isFinite(v)) return '—';
-  return v >= 1000 ? usd0.format(v) : usd2.format(v);
+/**
+ * Decimals per column, the same in every row, chosen per underlying. USD premiums follow Deribit's 0.0001-coin tick:
+ * about $6 on BTC, so whole dollars, and under $1 on ETH, so cents. Gamma is per $1 of the underlying, so BTC needs
+ * one more place than ETH for the same two significant figures at the money. Open interest follows the minimum
+ * size: 0.1 BTC, 1 ETH.
+ */
+const DP: Record<string, { premium: number; gamma: number; oi: number }> = {
+  BTC: { premium: 0, gamma: 5, oi: 1 },
+  ETH: { premium: 2, gamma: 4, oi: 0 },
+};
+const dpOf = (underlying: string) => DP[underlying] ?? DP.ETH;
+
+const fixedFormats = new Map<number, Intl.NumberFormat>();
+/**
+ * `v` at exactly `dp` decimals with thousands separators and a true minus sign. Anything that rounds to zero prints
+ * unsigned ("0.00", never "−0.00").
+ */
+export function fixed(v: number, dp: number, opts: { sign?: boolean } = {}): string {
+  if (!Number.isFinite(v)) return '—';
+  let f = fixedFormats.get(dp);
+  if (!f) fixedFormats.set(dp, (f = new Intl.NumberFormat('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp })));
+  const body = f.format(Math.abs(v));
+  const zero = Number(body.replace(/,/g, '')) === 0;
+  return `${zero ? '' : v < 0 ? '−' : opts.sign && v > 0 ? '+' : ''}${body}`;
 }
+
+/** A USD premium (or index price) at the fixed decimals of its underlying's column: "1,086" on BTC, "12.56" on ETH. */
+export function price(v: number | null | undefined, underlying: string): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return '—';
+  return fixed(v, dpOf(underlying).premium);
+}
+
+/** Delta at two decimals. */
+export const deltaText = (v: number): string => fixed(v, 2);
+/** Gamma per $1 of the underlying, at its underlying's fixed decimals. */
+export const gammaText = (v: number, underlying: string): string => fixed(v, dpOf(underlying).gamma);
+/** Open interest in contracts, at the decimals of the minimum size. */
+export const oiText = (v: number, underlying: string): string => fixed(v, dpOf(underlying).oi);
 
 export function int(v: number): string {
   return usd0.format(v);
 }
 
+/** "12.3%", with a true minus, and "0.0%" rather than "−0.0%". */
 export function pct(v: number, digits = 1): string {
-  return `${v.toFixed(digits)}%`;
+  return `${fixed(v, digits)}%`;
 }
 
+/** Explicit sign at fixed decimals ("+1.25", "−0.40"); a value that rounds to zero is "0.00". */
 export function signed(v: number, digits = 2): string {
-  const s = digits === 1 ? num1.format(Math.abs(v)) : num2.format(Math.abs(v));
-  return `${v < 0 ? '−' : v > 0 ? '+' : ''}${s}`;
+  return fixed(v, digits, { sign: true });
 }
 
 export function dte(days: number): string {
@@ -58,15 +93,4 @@ export function expiryLabel(code: string): string {
 export function coin(v: number | null | undefined): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return '—';
   return v.toFixed(4);
-}
-
-/** Greeks of very different magnitude in one narrow cell: gamma is tiny, vega/theta are not. */
-export function greek(v: number): string {
-  if (!Number.isFinite(v)) return '—';
-  if (v === 0) return '0';
-  const a = Math.abs(v);
-  const sign = v < 0 ? '−' : '';
-  if (a < 0.001) return `${sign}${a.toExponential(1)}`;
-  if (a < 1) return `${sign}${a.toFixed(4)}`;
-  return `${sign}${a >= 100 ? a.toFixed(0) : a.toFixed(2)}`;
 }

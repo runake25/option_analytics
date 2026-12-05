@@ -188,10 +188,43 @@ function deltaPerp(env: Env): Recommendation | null {
   );
 }
 
+/**
+ * The expiry to hedge gamma in: the one carrying most of the book's net dollar gamma, so the hedge decays with the
+ * position instead of expiring under it. A 2-day option against a 25-day book flattens gamma today, hands it all back
+ * two days later, and adds a vega and theta mismatch meanwhile. Expiries 2 days out or less are skipped; when the book
+ * holds none beyond that, the listed expiry nearest its gamma-weighted expiry time.
+ */
+function gammaExpiry(env: Env): { code: string; time: number; matched: boolean } | null {
+  const exps = expiriesOf(env).filter((e) => (e.time - env.now) / DAY_MS > 2);
+  if (!exps.length) return null;
+  const net = new Map<string, number>();
+  let weight = 0;
+  let weightedTime = 0;
+  for (const h of env.held) {
+    const gu = scaleGreeks(unitGreeks(h.o, env).g, h.q, env.S).gammaUsd;
+    net.set(h.o.expiration, (net.get(h.o.expiration) ?? 0) + gu);
+    weight += Math.abs(gu);
+    weightedTime += Math.abs(gu) * expiryTime(h.o.expiration);
+  }
+  let best: { code: string; time: number } | null = null;
+  let top = 0;
+  for (const e of exps) {
+    const a = Math.abs(net.get(e.code) ?? 0);
+    if (a > top) {
+      top = a;
+      best = e;
+    }
+  }
+  if (best) return { ...best, matched: true };
+  const target = weight > 0 ? weightedTime / weight : env.now;
+  const near = exps.reduce((b, e) => (Math.abs(e.time - target) < Math.abs(b.time - target) ? e : b));
+  return { ...near, matched: false };
+}
+
 function deltaGamma(env: Env, opts: HedgeOpts): Recommendation | null {
   const g = greeksOf(env.held, env.linear, env);
   if (Math.abs(g.gammaUsd) < 1e-9) return null;
-  const exp = expiriesOf(env).find((e) => (e.time - env.now) / DAY_MS > 2);
+  const exp = gammaExpiry(env);
   if (!exp) return null;
   const { list, warnings } = liquid(env, exp.code, opts);
   const cands = list.filter((o) => {
@@ -218,7 +251,7 @@ function deltaGamma(env: Env, opts: HedgeOpts): Recommendation | null {
     'delta-gamma',
     `Gamma-neutral with ${side === 1 ? 'long' : 'short'} ${qty} ${opt.instrument_name}, delta via perpetual`,
     (cost) =>
-      `Net dollar gamma is ${fmtUsd(g.gammaUsd)} per 1% move. ${describeLeg(opt, side, qty)} (${exp.code}, the nearest expiry with over 2 days left, most liquid near the money) cancels it at a cost of ${fmtUsd(cost)}; ` +
+      `Net dollar gamma is ${fmtUsd(g.gammaUsd)} per 1% move. ${describeLeg(opt, side, qty)} (${exp.code}, ${exp.matched ? 'the expiry carrying most of the book’s gamma' : 'the expiry nearest the book’s, with over 2 days left'}; most liquid near the money) cancels it at a cost of ${fmtUsd(cost)}; ` +
       `the perpetual (${perp >= 0 ? 'long' : 'short'} ${Math.abs(perp).toFixed(3)}) then removes the ${hedgedDelta >= 0 ? '+' : ''}${hedgedDelta.toFixed(3)} coins of delta the option adds.`,
     [optLeg(opt, side, qty), ...perpLeg(perp)],
     extra,

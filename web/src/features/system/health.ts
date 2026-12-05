@@ -81,6 +81,15 @@ export const PUBLISHER_WINDOW_S = 10;
 export const REDIS_FALLBACK_SHARE = { degraded: 0.1, lifetimeWatch: 0.01 };
 
 /**
+ * History writes: the worker snapshots the store to TimescaleDB once a minute (PERSIST_INTERVAL in cmd/server), and its
+ * error counter is cumulative since start, like the Redis one, so it gets the same rule: only errors while this page
+ * watches are current (Degraded, since each one is a missing minute of history). With a single reading, a lifetime share
+ * of 1% or more of the attempts is Watch. Errors from before the page opened are reported but raise no tier.
+ */
+export const PERSIST_INTERVAL_S = 60;
+export const WRITE_ERROR_SHARE = { lifetimeWatch: 0.01 };
+
+/**
  * Stream handling, 99th percentile, as a share of the publish interval: handling that eats into the tick delays the
  * batch. Healthy below 5% of the tick (50 ms at 1 s), Watch below 25% (250 ms), Degraded from there.
  */
@@ -193,7 +202,7 @@ const ABOUT = {
   tab: 'This browser’s own connection. Live streams every batch; Polling fetches over HTTP every 10 s, so prices can lag; Offline gets nothing.',
   publisher: 'The server sends one batch of changes per 1 s tick, skipping ticks with nothing new. Down if no batch went out over the last ~10 s while new data kept arriving.',
   redis: 'Redis relays each batch to the WebSocket servers and keeps a warm copy for restarts. A fallback is a batch whose Redis write failed and went straight to this server’s browsers instead, so you still got it. Only fallbacks while this page has been watching count: Watch for any, Degraded from 10% of batches.',
-  writes: 'Snapshots written to TimescaleDB for the price and IV history charts. New errors while this page watches are Degraded (gaps in history); errors only from earlier are Watch.',
+  writes: 'Snapshots written to TimescaleDB for the price and IV history charts, once a minute. Only errors while this page has been watching count: Degraded for any (each is a missing minute of history). Errors from before it opened are listed and raise no tier, unless they are 1% or more of all writes since start (Watch) before a second reading arrives.',
   handling: 'Time to process one stream message, 99th percentile, against the 1 s publish tick: Healthy below 5% of it, Watch below 25%, Degraded from there.',
   freshness: 'Deribit’s timestamp to our store, 95th percentile (includes clock skew). Healthy below 1 s, Watch below 3 s, Degraded from 3 s.',
   runtime: 'Go service health: share of CPU spent on garbage collection since start (Watch from 5%, Degraded from 15%) and goroutine count (Watch above 200, Degraded above 1,000, a likely leak).',
@@ -343,10 +352,24 @@ function serverChecks(m: Metrics, h: Sample[]): Check[] {
     else {
       const errs = pw.errors_count ?? 0;
       const d = delta(h, (x) => x.persistence_worker?.errors_count);
-      const note = `${num0(pw.snapshots_written ?? 0)} snapshots written`;
-      if (d && d.d > 0) out.push({ ...base, tier: 'degraded', value: plural(errs, 'error'), note: `${num0(d.d)} in ${d.minutes} min watched`, problem: `history writes failed ${plural(d.d, 'time')} in the last ${d.minutes} min` });
-      else if (errs > 0) out.push({ ...base, tier: 'watch', value: plural(errs, 'error'), note: `All earlier; ${note}`, problem: `${plural(errs, 'history write')} failed earlier` });
-      else out.push({ ...base, tier: 'ok', value: 'No errors', note });
+      if (d) {
+        out.push(
+          d.d > 0
+            ? { ...base, tier: 'degraded', value: plural(d.d, 'error'), note: `In ${d.minutes} min watched; ${num0(errs)} since start`, problem: `history writes failed ${plural(d.d, 'time')} in the last ${d.minutes} min` }
+            : { ...base, tier: 'ok', value: 'No errors', note: `In ${d.minutes} min watched; ${num0(errs)} since start` },
+        );
+      } else {
+        const attempts = m.uptime_seconds > 0 ? m.uptime_seconds / PERSIST_INTERVAL_S : 0;
+        const share = attempts > 0 ? errs / attempts : 0;
+        const tier: Tier = share >= WRITE_ERROR_SHARE.lifetimeWatch ? 'watch' : 'ok';
+        out.push({
+          ...base,
+          tier,
+          value: errs ? plural(errs, 'error') : 'No errors',
+          note: 'Since start; recent after the next reading',
+          problem: tier === 'ok' ? undefined : `history writes have failed on ${num1(share * 100)}% of attempts since start`,
+        });
+      }
     }
   }
 

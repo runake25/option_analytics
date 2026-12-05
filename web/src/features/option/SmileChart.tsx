@@ -3,7 +3,7 @@ import { InfoTip, Panel } from '../../ui/primitives';
 import { cx, heat, unit as unitOf } from '../../ui/util';
 import type { OptionData } from '../../types';
 import { int } from '../../lib/format';
-import { buildChain, type Underlying } from '../../lib/options';
+import { buildChain, shownIv, type Underlying } from '../../lib/options';
 import { niceTicks } from '../builder/logic';
 
 /** Chart height bounds: it takes the height its panel gives it (taller screens get a taller chart), within these. */
@@ -31,7 +31,8 @@ export function SmileChart({ options, o, className }: { options: OptionData[]; o
     const out: Array<{ strike: number; iv: number }> = [];
     for (const r of buildChain(options, o.underlying as Underlying, o.expiration)) {
       const q = r.strike >= forward ? r.call : r.put;
-      if (q && q.mark_iv > 0) out.push({ strike: r.strike, iv: q.mark_iv });
+      const iv = q ? shownIv(q) : null;
+      if (iv !== null) out.push({ strike: r.strike, iv });
     }
     return out;
   }, [options, o.underlying, o.expiration, forward]);

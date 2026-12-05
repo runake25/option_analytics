@@ -150,7 +150,7 @@ function initialPersisted(): Persisted {
 }
 
 const round6 = (q: number) => Math.round(q * 1e6) / 1e6;
-const underlyingOf = (instrument: string) => instrument.split('-')[0];
+export const underlyingOf = (instrument: string) => instrument.split('-')[0];
 
 // Implemented in position/model (shared with the sanitisers); re-exported for the UI.
 export { normalizeQty };

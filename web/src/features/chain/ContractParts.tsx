@@ -6,7 +6,7 @@ import { Term } from '../../ui/data';
 import { Button, InfoTip } from '../../ui/primitives';
 import { cx, signTone } from '../../ui/util';
 import { coin, compactQty, money, price } from '../../lib/format';
-import { MIN_QTY, askUsd, bidUsd, spreadPct } from '../../lib/options';
+import { MIN_QTY, askUsd, bidUsd, shownIv, spreadPct } from '../../lib/options';
 import { entryPriceFor, legPnlSinceEntry, priceLegs } from '../../position/model';
 import { legLabel, normalizeQty, useActiveBook, useWorkspace } from '../../store/workspace';
 import type { OptionData } from '../../types';
@@ -48,9 +48,9 @@ export const QuoteTable = memo(function QuoteTable({ o, sizes, sizeTip }: { o: O
   const ask = askUsd(o);
   const sz = (v: number | null | undefined) => (v === null || v === undefined ? null : compactQty(v));
   const rows: Array<{ label: string; cells: Array<string | null>; tip?: string }> = [
-    { label: 'USD', cells: [bid === null ? null : price(bid), price(o.mark_price_usd), ask === null ? null : price(ask)] },
+    { label: 'USD', cells: [bid === null ? null : price(bid, o.underlying), price(o.mark_price_usd, o.underlying), ask === null ? null : price(ask, o.underlying)] },
     { label: o.underlying, cells: [o.bid_price > 0 ? coin(o.bid_price) : null, coin(o.mark_price), o.ask_price > 0 ? coin(o.ask_price) : null] },
-    { label: 'IV', cells: [o.bid_iv > 0 ? ivText(o.bid_iv) : null, ivText(o.mark_iv), o.ask_iv > 0 ? ivText(o.ask_iv) : null] },
+    { label: 'IV', cells: [o.bid_iv > 0 ? ivText(o.bid_iv) : null, ivText(shownIv(o)), o.ask_iv > 0 ? ivText(o.ask_iv) : null] },
   ];
   if (sizes !== undefined) rows.push({ label: 'Size', cells: [sz(sizes?.bid), '', sz(sizes?.ask)], tip: sizeTip });
   return (
@@ -143,30 +143,30 @@ export function AddControls({ o, big = true, footnote = true, label = 'Size' }: 
           className="num h-7 w-24 rounded-[5px] border border-line bg-bg px-2 text-right text-[13px] text-fg"
         />
       </label>
-      <SpreadLine spread={spread} mode={mode} bid={bidUsd(o)} ask={askUsd(o)} />
+      <SpreadLine spread={spread} mode={mode} bid={bidUsd(o)} ask={askUsd(o)} underlying={o.underlying} />
       <div className="grid grid-cols-2 gap-x-2 gap-y-1">
         <Button
           variant="buy"
           className={cx('flex-col gap-0 leading-tight', big ? 'h-11' : 'h-9')}
           onClick={() => make(1)}
-          title={`Add a simulated long at ${price(longPx)} to ${book.name}`}
-          aria-label={`Add a simulated long of ${qty} ${name} at ${price(longPx)} to ${book.name}`}
+          title={`Add a simulated long at ${price(longPx, o.underlying)} to ${book.name}`}
+          aria-label={`Add a simulated long of ${qty} ${name} at ${price(longPx, o.underlying)} to ${book.name}`}
         >
           <span>Add long</span>
-          <span className="num text-[12px] opacity-80">at {price(longPx)}</span>
+          <span className="num text-[12px] opacity-80">at {price(longPx, o.underlying)}</span>
         </Button>
         <Button
           variant="sell"
           className={cx('flex-col gap-0 leading-tight', big ? 'h-11' : 'h-9')}
           onClick={() => make(-1)}
-          title={`Add a simulated short at ${price(shortPx)} to ${book.name}`}
-          aria-label={`Add a simulated short of ${qty} ${name} at ${price(shortPx)} to ${book.name}`}
+          title={`Add a simulated short at ${price(shortPx, o.underlying)} to ${book.name}`}
+          aria-label={`Add a simulated short of ${qty} ${name} at ${price(shortPx, o.underlying)} to ${book.name}`}
         >
           <span>Add short</span>
-          <span className="num text-[12px] opacity-80">at {price(shortPx)}</span>
+          <span className="num text-[12px] opacity-80">at {price(shortPx, o.underlying)}</span>
         </Button>
-        <VsMark px={longPx} mark={mark} side={1} />
-        <VsMark px={shortPx} mark={mark} side={-1} />
+        <VsMark px={longPx} mark={mark} side={1} underlying={o.underlying} />
+        <VsMark px={shortPx} mark={mark} side={-1} underlying={o.underlying} />
       </div>
       {footnote && <p className="text-[11px] text-faint">Simulated, nothing is sent to Deribit. Adds to {book.name}.</p>}
     </div>
@@ -177,7 +177,7 @@ export function AddControls({ o, big = true, footnote = true, label = 'Size' }: 
  * The bid-ask spread, said where the trade is made: in dollars and as a share of mid, flagged when it is wide (5% or
  * more of mid), so a big Add button cannot hide what crossing it costs.
  */
-function SpreadLine({ spread, mode, bid, ask }: { spread: number | null; mode: 'market' | 'mark'; bid: number | null; ask: number | null }) {
+function SpreadLine({ spread, mode, bid, ask, underlying }: { spread: number | null; mode: 'market' | 'mark'; bid: number | null; ask: number | null; underlying: string }) {
   if (spread === null || bid === null || ask === null) {
     return <p className="text-[12px] text-muted">One side of the book is empty: adds are priced at the mark.</p>;
   }
@@ -187,7 +187,7 @@ function SpreadLine({ spread, mode, bid, ask }: { spread: number | null; mode: '
       <span className="text-muted">
         Spread{' '}
         <span className={cx('num font-medium', wide ? 'text-warn' : 'text-fg')}>
-          {price(ask - bid)} · {(spread * 100).toFixed(1)}%
+          {price(ask - bid, underlying)} · {(spread * 100).toFixed(1)}%
         </span>{' '}
         of mid
       </span>
@@ -198,7 +198,7 @@ function SpreadLine({ spread, mode, bid, ask }: { spread: number | null; mode: '
 }
 
 /** What this side pays or receives against the mark: crossing the spread, in dollars and percent. */
-function VsMark({ px, mark, side }: { px: number; mark: number; side: 1 | -1 }) {
+function VsMark({ px, mark, side, underlying }: { px: number; mark: number; side: 1 | -1; underlying: string }) {
   if (!(mark > 0)) return <span />;
   const d = px - mark;
   if (Math.abs(d) < 0.005) return <span className="text-center text-[11px] text-muted">at mark</span>;
@@ -206,7 +206,7 @@ function VsMark({ px, mark, side }: { px: number; mark: number; side: 1 | -1 }) 
   const cost = side === 1 ? d : -d;
   return (
     <span className={cx('num text-center text-[11px]', cost / mark >= 0.025 ? 'text-warn' : 'text-muted')} title={side === 1 ? 'What the ask costs over the mark, per contract' : 'What the bid gives up under the mark, per contract'}>
-      {side === 1 ? 'pays' : 'gives up'} {price(Math.abs(d))} ({((Math.abs(d) / mark) * 100).toFixed(1)}%) vs mark
+      {side === 1 ? 'pays' : 'gives up'} {price(Math.abs(d), underlying)} ({((Math.abs(d) / mark) * 100).toFixed(1)}%) vs mark
     </span>
   );
 }
@@ -233,7 +233,7 @@ function HeldLine({ o }: { o: OptionData }) {
           </span>
           {priced && (
             <>
-              <span className="num text-muted">entry {price(priced.basis)}</span>
+              <span className="num text-muted">entry {price(priced.basis, o.underlying)}</span>
               <span className={cx('num font-medium', signTone(legPnlSinceEntry(priced)))}>{money(legPnlSinceEntry(priced), { sign: true })}</span>
             </>
           )}

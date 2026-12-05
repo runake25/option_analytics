@@ -24,12 +24,6 @@ import { useMedia } from '../../lib/useMedia';
 
 type Slot = 'scenarios' | 'hedges';
 
-const EMPTY_STEPS: [string, string][] = [
-  ['Pick a strategy below', 'or click a bid or ask in Markets. Strikes are solved on the live chain for the expiry you choose.'],
-  ['Shape it', 'in the legs table: flip a side, change sizes, remove legs. Payoff, risk and scenarios update live.'],
-  ['Stress and hedge it', 'with the scenario grid and hedge ideas. Preview an idea on the payoff before adding it.'],
-];
-
 /**
  * The Builder has two views of the same workspace: one book (payoff, risk, scenarios, hedges) and every book at once
  * (what was the Desk). `?view=books` picks the second.
@@ -158,7 +152,6 @@ function BookView() {
       bodyClassName="flex flex-col overflow-hidden"
       actions={
         <span className="text-[12px] text-muted">
-          Hover for P&L
           <InfoTip text="The solid line is P&L at the first expiry. The dashed line is P&L on the date you pick with the slider, at the IV shift you pick. Both are net of estimated fees. Choosing One leg in Scenarios, or previewing a hedge idea, draws its at-expiry P&L as a third line." />
         </span>
       }
@@ -277,9 +270,7 @@ function BookView() {
         // a book that looks expired with a P&L of zero.
         <div className="flex min-h-0 flex-1 flex-col gap-1.5 p-1.5">
           <Panel title="Waiting for live quotes" className="flex-1" bodyClassName="flex flex-col gap-3 p-3">
-            <p className="text-[13px] text-muted">
-              {book.legs.length} simulated {book.legs.length === 1 ? 'leg' : 'legs'} in {book.name}, saved in this browser. Payoff, risk and scenarios appear as soon as the Deribit feed delivers its first snapshot.
-            </p>
+            <p className="text-[13px] text-muted">Pricing {book.legs.length} simulated {book.legs.length === 1 ? 'leg' : 'legs'}…</p>
             <div className="grid flex-1 grid-cols-[minmax(0,1fr)_var(--side-w)] gap-3 max-lg:grid-cols-1" aria-hidden="true">
               <div className="od-skeleton min-h-[240px] rounded-md" />
               <div className="flex flex-col gap-2">
@@ -292,19 +283,8 @@ function BookView() {
         </div>
       ) : empty ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-auto p-1.5">
-          <Panel title="This book is empty" className={desktop ? 'min-h-[520px] flex-1' : undefined} bodyClassName={desktop ? 'flex flex-col' : 'overflow-visible'}>
+          <Panel title="Strategies" actions={<GuideLink anchor="builder" label="How the builder works" />} className={desktop ? 'min-h-[520px] flex-1' : undefined} bodyClassName={desktop ? 'flex flex-col' : 'overflow-visible'}>
             <div className={cx('flex flex-col gap-3 p-3', desktop && 'min-h-0 flex-1')}>
-              <ol className="grid gap-2 text-[12px] text-muted sm:grid-cols-3">
-                {EMPTY_STEPS.map(([title, text], i) => (
-                  <li key={title} className="flex gap-2 rounded-md border border-line px-2.5 py-2">
-                    <span className="num grid size-5 shrink-0 place-items-center rounded-full bg-accent/15 text-[11px] font-semibold text-accent">{i + 1}</span>
-                    <span>
-                      <span className="font-medium text-fg">{title}</span> {text}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-              <GuideLink anchor="builder" label="How the builder works" className="self-start" />
               <StrategyPicker fill={desktop} />
             </div>
           </Panel>

@@ -1,5 +1,6 @@
 /** History API access and chart scales, shared by the contract page's charts. */
 import { API_URL } from '../../lib/api';
+import { utcClock, utcDay } from '../../lib/time';
 
 export interface ApiPoint {
   time: string;
@@ -82,21 +83,20 @@ export function domainOf(vals: Array<number | null>, minSpan: number): [number, 
   return [lo, hi];
 }
 
+/** Axis label in UTC: "04:30" inside a day, "30 Nov 04h" over 24 hours, "30 Nov" over a week. */
 export function timeTick(t: number, range: Range): string {
-  const d = new Date(t);
-  return range === '24h' || range === '7d'
-    ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + (range === '24h' ? ` ${String(d.getHours()).padStart(2, '0')}h` : '')
-    : d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+  if (range === '7d') return utcDay(t);
+  if (range === '24h') return `${utcDay(t)} ${utcClock(t).slice(0, 2)}h`;
+  return utcClock(t);
 }
 
 const TICK_STEPS_MIN = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880];
 
-/** Round local-clock tick times (on the 10 minutes, the hour, midnight...) inside [t0, t1], at most `max` of them. */
+/** Round UTC tick times (on the 10 minutes, the hour, midnight UTC...) inside [t0, t1], at most `max` of them. */
 export function timeTicks(t0: number, t1: number, max: number): number[] {
   const span = (t1 - t0) / 60_000;
   const step = (TICK_STEPS_MIN.find((m) => span / m <= max) ?? 2880) * 60_000;
-  const off = -new Date(t0).getTimezoneOffset() * 60_000; // local wall-clock offset, so the ticks fall on local hours
   const out: number[] = [];
-  for (let t = Math.ceil((t0 + off) / step) * step - off; t <= t1; t += step) out.push(t);
+  for (let t = Math.ceil(t0 / step) * step; t <= t1; t += step) out.push(t);
   return out;
 }

@@ -58,7 +58,7 @@ export function Heatmap({ slices, focus, onSelect, u }: { slices: Slice[]; focus
       }
     >
       {rows.length === 0 ? (
-        <Empty title="No fitted expiries yet">The surface appears once at least one expiry has enough quoted strikes to fit.</Empty>
+        <Empty title="No fitted expiries yet" />
       ) : (
         <div className="p-2.5">
           <div className="overflow-x-auto pb-1">
@@ -131,7 +131,7 @@ export function Heatmap({ slices, focus, onSelect, u }: { slices: Slice[]; focus
               <span className="relative inline-block h-3.5 w-6 rounded-[2px]" style={{ backgroundColor: fade(heat(0.5)) }} aria-hidden>
                 <ExtrapMark />
               </span>
-              <span>faded with a corner mark: extrapolated beyond quoted strikes, not a market quote</span>
+              <span>extrapolated, outside quoted strikes</span>
             </span>
           </div>
           <div className="num mt-1 min-h-[36px] text-[12px] text-muted sm:min-h-[18px]" aria-live="off">
@@ -142,7 +142,7 @@ export function Heatmap({ slices, focus, onSelect, u }: { slices: Slice[]; focus
                   {hc.extrap && <span className="text-warn">, extrapolated beyond quoted strikes ({int(Math.round(hs.forward * Math.exp(hs.kLo)))} to {int(Math.round(hs.forward * Math.exp(hs.kHi)))} quoted)</span>}
                 </>
               ) : (
-                'Hover a cell for exact strike and IV.'
+                '\u00a0'
               )}
             </span>
           </div>

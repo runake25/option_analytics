@@ -4,13 +4,13 @@ import { coin, money, price, signed } from '../../lib/format';
 import { MIN_QTY } from '../../lib/options';
 import { LINEAR_STEP, linearPnlSinceEntry, type Leg, type PricedLeg, type PricedLinear } from '../../position/model';
 import type { OptionData } from '../../types';
-import { legLabel, normalizeQty, useWorkspace } from '../../store/workspace';
+import { legLabel, normalizeQty, underlyingOf, useWorkspace } from '../../store/workspace';
 import { Button, InfoTip, Pill } from '../../ui/primitives';
 import { cx, signTone } from '../../ui/util';
 import { useElementWidth } from './useElementWidth';
 
 function prem(usd: number, o: PricedLeg['o'], unit: 'usd' | 'coin'): string {
-  return unit === 'coin' ? coin(usd / o.underlying_price) : price(usd);
+  return unit === 'coin' ? coin(usd / o.underlying_price) : price(usd, o.underlying);
 }
 
 /** Size stepper. Option legs step by the exchange minimum; the underlying leg by 0.1 coin (typed sizes keep 0.001). */
@@ -168,8 +168,8 @@ export function LegsTable({
                 <div className="flex items-start gap-3">
                   <QtyCell leg={l} />
                   <div className="grid min-w-0 flex-1 grid-cols-4 gap-x-2">
-                    <Mini label="Entry">{price(l.basis)}</Mini>
-                    <Mini label="Index now">{price(l.price)}</Mini>
+                    <Mini label="Entry">{price(l.basis, underlyingOf(l.instrument))}</Mini>
+                    <Mini label="Index now">{price(l.price, underlyingOf(l.instrument))}</Mini>
                     <Mini label="Notional">{money(l.qty * l.price)}</Mini>
                     <Mini label="Delta">{signed(l.side * l.qty)}</Mini>
                   </div>
@@ -252,9 +252,9 @@ export function LegsTable({
                     <td className={TD}>
                       <UnderlyingName l={l} />
                     </td>
-                    <td className={cx(TD, 'num text-right')}>{l.entryPrice !== undefined ? price(l.basis) : <span className="text-faint">live</span>}</td>
+                    <td className={cx(TD, 'num text-right')}>{l.entryPrice !== undefined ? price(l.basis, underlyingOf(l.instrument)) : <span className="text-faint">live</span>}</td>
                     <td className={cx(TD, 'num text-right')} title="Index price">
-                      {price(l.price)}
+                      {price(l.price, underlyingOf(l.instrument))}
                     </td>
                     <td className={cx(TD, 'num text-right', signTone(pnl))}>{money(pnl, { sign: true })}</td>
                     {showIv && <td className={cx(TD, 'num text-right text-faint')}>—</td>}

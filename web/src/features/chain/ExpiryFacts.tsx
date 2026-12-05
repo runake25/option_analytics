@@ -5,7 +5,7 @@ import { useNow } from '../../lib/useNow';
 import { Term } from '../../ui/data';
 import { Collapse } from '../../ui/animated';
 import { cx } from '../../ui/util';
-import { atmStraddleUsd, butterfly25, expectedMove, maxPainStrike, putCallOiRatio, riskReversal25 } from './expiryStats';
+import { atmStraddleUsd, butterfly25, expectedMove, putCallOiRatio, riskReversal25 } from './expiryStats';
 import { expiryShort, timeLeft } from './shared';
 
 const MS_PER_YEAR = 365 * 86_400_000;
@@ -76,7 +76,6 @@ export function ExpiryFacts({ rows, expiry, forward, index, atmIv, volumeUsd, oi
   const [more, setMore] = useMoreFlag();
   const moreId = useId();
   const oiRatio = useMemo(() => putCallOiRatio(rows), [rows]);
-  const maxPain = useMemo(() => maxPainStrike(rows), [rows]);
   const rr = useMemo(() => riskReversal25(rows), [rows]);
   const fly = useMemo(() => butterfly25(rows, atmIv), [rows, atmIv]);
   const straddle = useMemo(() => atmStraddleUsd(rows, forward), [rows, forward]);
@@ -118,7 +117,7 @@ export function ExpiryFacts({ rows, expiry, forward, index, atmIv, volumeUsd, oi
           aria-expanded={more}
           aria-controls={moreId}
           onClick={() => setMore(!more)}
-          title={more ? 'Hide the secondary stats' : 'Risk reversal, butterfly, straddle, volume, open interest, put/call OI and max pain'}
+          title={more ? 'Hide the secondary stats' : 'Risk reversal, butterfly, straddle, volume, open interest and put/call OI'}
           className="ml-auto inline-flex h-6 items-center gap-1 rounded-[4px] px-1.5 text-[12px] text-muted transition-colors hover:bg-raised hover:text-fg"
         >
           {more ? 'Less' : 'More'}
@@ -142,7 +141,7 @@ export function ExpiryFacts({ rows, expiry, forward, index, atmIv, volumeUsd, oi
           <Fact label="25Δ fly" tip="Average IV of the 25-delta call and put minus ATM IV, in vol points. Positive means the wings are priced over the centre.">
             {fly === null ? '—' : signed(fly, 1)}
           </Fact>
-          <Fact label="24h volume" tip="Traded notional in this expiry over the last 24 hours, in USD." sub="USD">
+          <Fact label="24h premium" tip="Premium traded in this expiry over the last 24 hours, in USD: Deribit’s volume_usd, contracts × trade price. Notional (contracts × index) is 10–100× larger." sub="USD">
             {compactQty(volumeUsd)}
           </Fact>
           <Fact label="Open interest" tip="Contracts outstanding in this expiry, in units of the underlying." sub={underlying}>
@@ -150,9 +149,6 @@ export function ExpiryFacts({ rows, expiry, forward, index, atmIv, volumeUsd, oi
           </Fact>
           <Fact label="Put/call OI" tip="Open interest in puts divided by open interest in calls for this expiry. Above 1 means more puts are outstanding.">
             {oiRatio === null ? '—' : oiRatio.toFixed(2)}
-          </Fact>
-          <Fact label="Max pain" tip="Strike at which open options would expire worth the least in total. Some traders watch it into expiry; it is not a forecast.">
-            {maxPain === null ? '—' : int(maxPain)}
           </Fact>
         </div>
       </Collapse>

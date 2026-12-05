@@ -4,6 +4,7 @@ import { Button, Empty, InfoTip, Panel, Pill } from '../../ui/primitives';
 import { cx } from '../../ui/util';
 import { COARSE, RANGES, RANGE_MINUTES, domainOf, fetchRange, timeTick, timeTicks, valueOf, type Point, type Range, type Series } from './history';
 import { IV_SD_FLOOR, RELIABLE_SAMPLES, band, statsLevel, windowStats, zOf, zText, type WindowStats } from './zscore';
+import { utcDateTime } from '../../lib/time';
 
 /** Plot height bounds: the plot takes the height its panel gives it (taller screens get a taller chart), within these. */
 const MIN_H = 280;
@@ -287,7 +288,7 @@ function Plot({
           className="pointer-events-none absolute top-2 z-10 rounded-md border border-line-strong bg-raised px-2 py-1.5 text-[12px] shadow-pop"
           style={{ left: Math.min(Math.max(x(hp.t) + 10, M.l), W - 200) }}
         >
-          <div className="text-[11px] text-muted">{new Date(hp.t).toLocaleString()}</div>
+          <div className="text-[11px] text-muted">{utcDateTime(hp.t)}</div>
           {hp.mark !== null && (
             <div className="num flex justify-between gap-4">
               <span className="text-muted">Mark</span>
@@ -314,7 +315,7 @@ function Plot({
               <span className="text-muted">{SERIES_LABEL[focus].replace(' (USD)', '')} vs mean</span>
               <span>
                 {moveText(focus, hv - stats.mean)}
-                {stats.status !== 'flat' && <span className="text-muted"> ({zText(zOf(hv, stats))})</span>}
+                {stats.status !== 'flat' && focus === 'iv' && <span className="text-muted"> ({zText(zOf(hv, stats))})</span>}
               </span>
             </div>
           )}
@@ -446,16 +447,17 @@ export default function HistoryChart({ name, tone, className }: { name: string; 
   const firstT = data.find((p) => p.mark !== null || p.iv !== null)?.t ?? 0;
   const startsLate = active !== null && firstT > end - RANGE_MINUTES[active] * 60_000 * 0.85;
   const missing = RANGES.filter((r) => !available.has(r));
-  // From the plotted points, so the headline, the bands and the line always agree.
-  // `data` is the selected window's samples, so the mean, σ and n follow the range buttons.
+  // The bands behind the plotted line: the focused series' own mean and σ over the selected window.
   const stats = useMemo(() => {
     if (!series) return null;
     const vals = data.map((p) => valueOf(p, series));
     const first = vals.find((v) => v !== null) ?? 0;
     return windowStats(vals, sdFloor(series, first));
   }, [data, series]);
-  const level = stats ? statsLevel(stats) : null;
-  const seriesName = series ? SERIES_NAME[series] : '';
+  // The deviation grade always reads IV, whatever is plotted. A fixed contract's price moves mostly with spot (a call
+  // rises with the underlying), so a +4σ price reading says "spot went up", not "this option got dear".
+  const ivStats = useMemo(() => windowStats(data.map((p) => valueOf(p, 'iv')), IV_SD_FLOOR), [data]);
+  const level = ivStats ? statsLevel(ivStats) : null;
 
   const actions = (
     <>
@@ -523,54 +525,49 @@ export default function HistoryChart({ name, tone, className }: { name: string; 
           >
             Mean ± σ bands
           </button>
-          {stats && level && series ? (
+          {ivStats && level ? (
             <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px]" aria-live="polite">
-              <span className="text-muted">Now</span>
-              <span className="num font-semibold text-fg">{seriesText(series, stats.last)}</span>
+              <span className="text-muted">IV</span>
+              <span className="num font-semibold text-fg">{seriesText('iv', ivStats.last)}</span>
               <span className="num text-fg">
-                {moveText(series, stats.last - stats.mean)}
-                {stats.status !== 'flat' && ` (${zText(stats.z)})`}
+                {moveText('iv', ivStats.last - ivStats.mean)}
+                {ivStats.status !== 'flat' && ` (${zText(ivStats.z)})`}
               </span>
               <span className="text-muted">vs {active} mean</span>
               <Pill tone={level.tone}>{level.label}</Pill>
               <span className="num text-muted">
-                (mean {seriesText(series, stats.mean)}, σ {seriesText(series, stats.sd, true)}, {stats.n} samples
-                {stats.status === 'flat' && `; σ under the ${seriesText(series, stats.floor, true)} floor, not graded`}
-                {stats.status === 'few' && `; graded from ${RELIABLE_SAMPLES}`})
+                (σ {seriesText('iv', ivStats.sd, true)}, n {ivStats.n}
+                {ivStats.status === 'flat' && `; under the ${seriesText('iv', ivStats.floor, true)} floor`}
+                {ivStats.status === 'few' && `; graded from ${RELIABLE_SAMPLES}`})
               </span>
               <InfoTip
                 label="About the deviation from the mean"
                 text={
                   <>
-                    z = (latest {seriesName} − window mean) / σ, where the mean and σ (sample standard deviation) are taken over the {stats.n} recorded samples in
-                    this {active} window, as the history API defines its z-scores. Within 1σ reads as in line, 1–2σ above or below, 2–3σ well above or below, beyond
-                    3σ extreme. Two cases are not graded: with fewer than {RELIABLE_SAMPLES} samples the z is shown but marked &ldquo;few samples&rdquo;, and when σ
-                    is below a materiality floor (0.10 vol pts for IV, 0.02% of the level for the underlying, 0.2% for the mark) the window is &ldquo;flat&rdquo;:
-                    a few hundredths of a point divided by an even smaller σ would read as a large z when nothing happened, so only the move in units is shown.
-                    A fixed contract&apos;s IV and price drift as its moneyness and time to expiry change, so short windows are the most meaningful. The z is
-                    relative to this window only: it says how unusual now is versus the recent past, not where the value will go.
+                    z = (latest mark IV − window mean) / σ over the {ivStats.n} samples in this {active} window, as the history API defines it. Graded on IV, not
+                    the price: a fixed contract&apos;s price moves mostly with spot, so its z would only restate the underlying. Within 1σ in line, 1–2σ above or
+                    below, 2–3σ well above or below, beyond 3σ extreme. Not graded under {RELIABLE_SAMPLES} samples, or when σ is under 0.10 vol pts
+                    (&ldquo;flat&rdquo;). IV still drifts as moneyness and time to expiry change, so short windows mean the most.
                   </>
                 }
               />
             </span>
           ) : (
-            <span className="text-[12px] text-faint">{series ? 'Too few samples in this window for a mean and spread (needs 3).' : 'Click a series chip to chart it.'}</span>
+            <span className="text-[12px] text-faint">Too few IV samples for a mean and spread</span>
           )}
         </div>
         {series ? (
           <Plot data={data} range={active} selected={selected} focus={series} end={end} tone={tone} stats={bands ? stats : null} />
         ) : (
-          <div className="grid min-h-[280px] flex-1 place-items-center text-[12px] text-muted">No series selected. Click Mark price, Mark IV or Underlying above to add one back.</div>
+          <div className="grid min-h-[280px] flex-1 place-items-center text-[12px] text-muted">No series selected</div>
         )}
         {selected.length > 1 && series && (
           <p className="text-[11px] text-faint">
-            Each line has its own scale: {SERIES_NAME[series]} on the left axis
-            {`, ${SERIES_NAME[SERIES.filter((s) => s !== series && selected.includes(s))[0]]} on the right`}
-            {selected.length > 2 && `, ${SERIES_NAME[SERIES.filter((s) => s !== series && selected.includes(s))[1]]} scaled to fit (hover for values)`}. Click a chip to
-            move it to the left axis; right-click, × or Delete removes it.
+            Left axis {SERIES_NAME[series]} · right {SERIES_NAME[SERIES.filter((s) => s !== series && selected.includes(s))[0]]}
+            {selected.length > 2 && ` · ${SERIES_NAME[SERIES.filter((s) => s !== series && selected.includes(s))[1]]} scaled to fit`}
           </p>
         )}
-        {startsLate && <p className="text-[12px] text-warn">Samples for {active} start {new Date(firstT).toLocaleString()}; earlier ones were not recorded or have been dropped.</p>}
+        {startsLate && <p className="text-[12px] text-warn">Samples for {active} start {utcDateTime(firstT)}.</p>}
       </div>
     );
 
@@ -578,8 +575,8 @@ export default function HistoryChart({ name, tone, className }: { name: string; 
     <Panel title="History" actions={actions} className={cx('min-h-[380px]', className)} bodyClassName="flex flex-col">
       {body}
       <p className="px-3 pb-3 text-[11px] text-muted">
-        History is kept for 10 days: 1-minute samples for the last 4 hours, hourly before that.
-        {!loading && missing.length > 0 && active && ` No samples yet for ${missing.join(', ')}.`} Bid and ask are not recorded, so only the mark, its IV and the underlying are charted. Times are local; gaps mark missing samples.
+        1-min samples for 4 h, hourly to 10 days · bid/ask not recorded · times UTC
+        {!loading && missing.length > 0 && active && ` · none yet for ${missing.join(', ')}`}
       </p>
     </Panel>
   );

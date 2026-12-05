@@ -44,8 +44,8 @@ export function hasQuotes(o: OptionData): boolean {
 }
 
 /**
- * Liquidity score used for ranking, all in USD so no term swamps another: 24h traded
- * notional plus open-interest notional (contracts x underlying price). A two-sided book
+ * Liquidity score used for ranking, all in USD so no term swamps another: 24h premium
+ * traded (Deribit's volume_usd) plus open-interest notional (contracts x underlying price). A two-sided book
  * lifts the score by 25% plus a $1,000 floor so it still separates contracts with no
  * volume or open interest.
  */
@@ -53,6 +53,23 @@ export function liquidityScore(o: OptionData): number {
   const twoSided = o.bid_price > 0 && o.ask_price > 0;
   const base = (o.volume_usd ?? 0) + (o.open_interest ?? 0) * (o.underlying_price ?? 0);
   return twoSided ? base * 1.25 + 1000 : base;
+}
+
+/** Two of Deribit's 0.0001-coin ticks: the lowest asks a dealer leaves resting in the far wings. */
+const FLOOR_ASK = 0.0002 + 1e-12;
+
+/**
+ * A quote with no bid and either no ask or one within two ticks of the minimum has no market price: its mark is the
+ * venue's floor value. On BTC the far wings then all print the same mark IV (91.87% on every 30NOV26 call from 64,000
+ * up, on 30 Nov 2026), which reads as a capped number, not a market.
+ */
+export function isFloorQuote(o: OptionData): boolean {
+  return !(o.bid_price > 0) && (!(o.ask_price > 0) || o.ask_price <= FLOOR_ASK);
+}
+
+/** The mark IV worth printing or plotting: null when it is missing or the quote is a floor quote. */
+export function shownIv(o: OptionData): number | null {
+  return o.mark_iv > 0 && !isFloorQuote(o) ? o.mark_iv : null;
 }
 
 // ---------- Display units ----------
@@ -158,11 +175,15 @@ export function summarizeExpiries(options: OptionData[], underlying: Underlying)
 }
 
 /**
- * The chain opens on the front expiry, like a venue's chain does: the nearest one with at least an hour left (inside
- * the last hour a contract is all but settled). A trader who wants a deeper month steps right with ] or a click.
+ * Deribit lists a new daily every day, so the nearest expiry usually has hours left: deep in-the-money rows at delta 1,
+ * no open interest and wing IVs over 100%. The chain opens on the first expiry at least this many days out instead,
+ * which is also where the Bates fit starts (the backend's MODEL_MIN_DAYS), so the model column is filled.
  */
+export const FRONT_MIN_DAYS = 7;
+
+/** The expiry the chain opens on: the first one at least FRONT_MIN_DAYS out, else the last listed. */
 export function frontExpiry(expiries: ExpirySummary[], now = Date.now()): string | null {
-  return (expiries.find((e) => e.time - now >= 3_600_000) ?? expiries[0])?.code ?? null;
+  return (expiries.find((e) => e.time - now >= FRONT_MIN_DAYS * 86_400_000) ?? expiries[expiries.length - 1])?.code ?? null;
 }
 
 /** Most traded expiry at least a day away: the liquid default for strategy templates and the guide's live examples. */

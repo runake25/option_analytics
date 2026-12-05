@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
-import { coin, compactQty, price, greek } from '../../lib/format';
+import { coin, deltaText, fixed, gammaText, oiText, price } from '../../lib/format';
 import type { ChainColumn } from '../../store/workspace';
+import { shownIv } from '../../lib/options';
 import type { OptionData } from '../../types';
 import { volumeText } from './shared';
 
@@ -12,35 +13,35 @@ export interface ColumnDef {
 }
 
 export const COLUMN_DEFS: Record<ChainColumn, ColumnDef> = {
-  oi: { label: 'OI', width: 62, help: 'Open interest: contracts outstanding. The bar behind it is relative to the busiest strike in this expiry.' },
-  vol: { label: '24h vol', width: 62, help: 'Traded notional in the last 24 hours, in USD. A dash means no trades reported.' },
+  oi: { label: 'OI', width: 66, help: 'Open interest: contracts outstanding. The bar behind it is relative to the busiest strike in this expiry.' },
+  vol: { label: '24h prem', width: 66, help: 'Premium traded in the last 24 hours, in USD (Deribit’s volume_usd: contracts × trade price, not notional). A dash means no trades reported.' },
   delta: { label: 'Delta', width: 52, help: 'Change in the option price for a $1 move in the underlying.' },
   gamma: { label: 'Gamma', width: 60, help: 'Change in delta for a $1 move in the underlying.' },
   vega: { label: 'Vega', width: 56, help: 'Change in the option price, in USD, for one volatility point.' },
   theta: { label: 'Theta', width: 56, help: 'Change in the option price, in USD, from one day passing.' },
   mark: { label: 'Mark', width: 70, help: "Deribit's fair-value price for the contract." },
-  iv: { label: 'IV', width: 72, help: 'Mark implied volatility. Shading runs from the lowest to the highest IV in this expiry.' },
+  iv: { label: 'IV', width: 72, help: 'Mark implied volatility. Shading runs from the lowest to the highest IV in this expiry. A dash: no bid and only a minimum ask, so the mark is a floor value.' },
 };
 
 /** Text for a non-quote column. */
 export function columnText(col: ChainColumn, o: OptionData, unit: 'usd' | 'coin'): { text: string; value: number } {
   switch (col) {
     case 'oi':
-      return { text: compactQty(o.open_interest ?? 0), value: o.open_interest ?? 0 };
+      return { text: oiText(o.open_interest ?? 0, o.underlying), value: o.open_interest ?? 0 };
     case 'vol':
       return { text: volumeText(o.volume_usd), value: o.volume_usd ?? 0 };
     case 'delta':
-      return { text: o.delta.toFixed(2).replace('-', '−'), value: o.delta };
+      return { text: deltaText(o.delta), value: o.delta };
     case 'gamma':
-      return { text: greek(o.gamma), value: o.gamma };
+      return { text: gammaText(o.gamma, o.underlying), value: o.gamma };
     case 'vega':
-      return { text: greek(o.vega), value: o.vega };
+      return { text: fixed(o.vega, 2), value: o.vega };
     case 'theta':
-      return { text: greek(o.theta), value: o.theta };
+      return { text: fixed(o.theta, 2), value: o.theta };
     case 'mark':
-      return unit === 'usd' ? { text: price(o.mark_price_usd), value: o.mark_price_usd } : { text: coin(o.mark_price), value: o.mark_price };
+      return unit === 'usd' ? { text: price(o.mark_price_usd, o.underlying), value: o.mark_price_usd } : { text: coin(o.mark_price), value: o.mark_price };
     case 'iv':
-      return { text: o.mark_iv > 0 ? o.mark_iv.toFixed(1) : '—', value: o.mark_iv };
+      return { text: shownIv(o)?.toFixed(1) ?? '—', value: shownIv(o) ?? 0 };
   }
 }
 

@@ -66,7 +66,7 @@ export function PositionsTable({ books, className }: { books: Book[]; className?
     >
       <div ref={wrap} className="relative overflow-x-auto">
         {rows.length === 0 ? (
-          <Empty title="No positions yet">Add legs to a book on Markets or Builder and they show up here.</Empty>
+          <Empty title="No positions" />
         ) : cards ? (
           <ul>
             {rows.map((r, i) => (
@@ -84,8 +84,8 @@ export function PositionsTable({ books, className }: { books: Book[]; className?
                   <span className={cx('num shrink-0', r.pnl === null ? 'text-muted' : signTone(r.pnl))}>{r.pnl === null ? 'No quote' : money(r.pnl, { sign: true })}</span>
                 </div>
                 <div className="num flex flex-wrap gap-x-3 text-[11px] text-muted">
-                  <span>Entry {price(r.entry)}</span>
-                  <span>Mark {price(r.mark)}</span>
+                  <span>Entry {price(r.entry, r.underlying)}</span>
+                  <span>Mark {price(r.mark, r.underlying)}</span>
                   {r.iv !== null && <span>IV {r.iv.toFixed(1)}%</span>}
                   {r.delta !== null && <span>Δ {signed(r.delta)}</span>}
                 </div>
@@ -120,8 +120,8 @@ export function PositionsTable({ books, className }: { books: Book[]; className?
                         <Contract r={r} />
                       </td>
                       <td className={TD}>{qtyText(r)}</td>
-                      <td className={TD}>{r.entry === null ? dash : price(r.entry)}</td>
-                      <td className={TD}>{r.mark === null ? dash : price(r.mark)}</td>
+                      <td className={TD}>{r.entry === null ? dash : price(r.entry, r.underlying)}</td>
+                      <td className={TD}>{r.mark === null ? dash : price(r.mark, r.underlying)}</td>
                       <td className={cx(TD, r.pnl === null ? 'text-muted' : signTone(r.pnl))}>{r.pnl === null ? <span className="text-[12px] text-warn">No live quote</span> : money(r.pnl, { sign: true })}</td>
                       <td className={TD}>{r.iv === null ? dash : `${r.iv.toFixed(1)}%`}</td>
                       <td className={TD}>{r.delta === null ? dash : signed(r.delta)}</td>

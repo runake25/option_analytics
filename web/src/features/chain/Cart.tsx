@@ -134,7 +134,7 @@ function LegRow({ l, selected, unit, onFocusLeg }: { l: PricedLeg; selected: boo
   const pnl = legPnlSinceEntry(l);
   const kind = o.option_type === 'call' ? 'C' : 'P';
   const label = `${expiryShort(o.expiration)} ${int(o.strike)} ${kind}`;
-  const prem = (usd: number) => (unit === 'coin' ? coin(usd / o.underlying_price) : price(usd));
+  const prem = (usd: number) => (unit === 'coin' ? coin(usd / o.underlying_price) : price(usd, o.underlying));
   return (
     <tr aria-current={selected ? 'true' : undefined} className={cx('group border-b border-line/60 align-top', selected && 'bg-raised shadow-[inset_2px_0_0_var(--accent)]')}>
       <td colSpan={4} className="px-2 py-1">
@@ -204,12 +204,10 @@ export function Cart({ onFocusLeg, selected, chainUnderlying }: { onFocusLeg?: (
         <ClickSize underlying={chainUnderlying} />
       </header>
       {total === 0 ? (
-        <p className="px-3 py-2 text-[12px] text-muted">
-          Empty. Click an <span className="text-ask">ask</span> to simulate a buy or a <span className="text-bid">bid</span> to simulate a sale; legs land here.
-        </p>
+        <p className="px-3 py-2 text-[12px] text-muted">No legs</p>
       ) : !b.ready ? (
         <p className="px-3 py-2 text-[12px] text-muted">
-          Pricing {total} leg{total === 1 ? '' : 's'}… the live quotes are on their way.
+          Pricing {total} leg{total === 1 ? '' : 's'}…
         </p>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">

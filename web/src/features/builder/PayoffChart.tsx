@@ -292,7 +292,7 @@ function PayoffChartImpl({ legs, linear = NO_LINEAR, spot, horizon, dayOffset, i
                 text={`Where the options market puts the ${dist.atExpiry ? 'expiry' : `price in ${Math.round(dist.days)} days`}: a lognormal centred on the forward, using the ATM implied vol of the book's earliest expiry (${(dist.sigma * 100).toFixed(1)}% with your IV shift), shown ${dist.atExpiry ? 'at that expiry' : 'on the date you picked'}. Dotted lines mark ±1σ and ±2σ. It is a simplification that ignores skew: the real distribution has a fatter left tail for BTC. If the book mixes expiries, the earliest is used, like the At expiry line. On hover, P(S<x) is the chance of finishing below that price.`}
               />
             </span>
-            {!compact && <GuideLink anchor="distribution" label="How the implied distribution is computed" className="pointer-events-auto [&>span]:hidden" />}
+            {!compact && <GuideLink anchor="distribution" label="How the implied distribution is computed" className="pointer-events-auto" />}
           </span>
         )}
       </div>

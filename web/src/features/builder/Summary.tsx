@@ -15,7 +15,7 @@ function Row({ label, hint, guide, children, tone }: { label: string; hint?: str
           {label}
           {hint && <InfoTip text={hint} label={`About ${label}`} />}
         </span>
-        {guide && <GuideLink anchor={guide} label={`How ${label.toLowerCase()} are computed`} className="[&>span]:hidden" />}
+        {guide && <GuideLink anchor={guide} label={`How ${label.toLowerCase()} are computed`} />}
       </dt>
       <dd className={cx('num text-right text-[13px]', tone)}>{children}</dd>
     </div>
@@ -105,7 +105,7 @@ export function Summary({
           label={
             <span className="flex items-center gap-1">
               Implied PoP
-              <GuideLink anchor="distribution" label="How the implied distribution is computed" className="[&>span]:hidden" />
+              <GuideLink anchor="distribution" label="How the implied distribution is computed" />
             </span>
           }
           value={analysis?.pop != null ? pct(analysis.pop * 100, 0) : '—'}
@@ -133,7 +133,7 @@ export function Summary({
             {money(pnl, { sign: true })}
           </Row>
         </Group>
-        <Group title="Greeks" guide={<GuideLink anchor="black76" label="Black-76" className="normal-case tracking-normal" />}>
+        <Group title="Greeks" guide={<GuideLink anchor="black76" label="Greeks: Black-76" />}>
           <Row label="Delta" hint="Coins of exposure: how many BTC or ETH the book behaves like. The dollar figure is that times spot.">
             {signed(greeks.delta, 2)} <span className="text-[12px] text-muted">{money(greeks.deltaUsd, { sign: true })}</span>
           </Row>

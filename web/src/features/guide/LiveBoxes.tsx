@@ -6,11 +6,12 @@ import { buildChain, defaultExpiry, type Underlying } from '../../lib/options';
 import { useBookAge } from '../../lib/useBookAge';
 import { useModel } from '../../lib/useModel';
 import { useNow } from '../../lib/useNow';
+import { utcTime } from '../../lib/time';
 import { black76Greeks } from '../../hedge/greeks';
 import { optionFeeUsd } from '../../position/model';
 import { usePrefs } from '../../store/workspace';
 import { Segmented } from '../../ui/primitives';
-import { sviAt } from '../vol/logic';
+import { PARAM_BOUNDS, atBound, sviAt } from '../vol/logic';
 import { useSlices } from '../vol/useSlices';
 import { atmStraddleUsd, expectedMove } from '../chain/expiryStats';
 import { KV, LiveBox } from './parts';
@@ -228,17 +229,6 @@ export function LiveSmile() {
 
 // ---------------------------------------------------------------- Bates
 
-/** Calibration bounds, copied from internal/model/calibrate.go (lo/hi). Used only to flag a parameter pinned at a bound. */
-const BOUNDS: Record<string, [number, number]> = {
-  v0: [0.01, 4],
-  kappa: [0.1, 8],
-  theta: [0.01, 4],
-  sigma_v: [0.05, 3],
-  rho: [-0.9, 0.5],
-  lambda: [0, 10],
-  mu_j: [-0.5, 0.5],
-  sigma_j: [0.03, 1],
-};
 const SYMBOL: Record<string, string> = { v0: 'v₀', kappa: 'κ', theta: 'θ', sigma_v: 'σᵥ', rho: 'ρ', lambda: 'λ', mu_j: 'μ_J', sigma_j: 'σ_J' };
 const ORDER = ['v0', 'kappa', 'theta', 'sigma_v', 'rho', 'lambda', 'mu_j', 'sigma_j'];
 
@@ -266,8 +256,8 @@ export function LiveBates() {
               <tbody>
                 {ORDER.filter((k) => k in p).map((k) => {
                   const v = p[k];
-                  const b = BOUNDS[k];
-                  const pinned = b && (Math.abs(v - b[0]) < 1e-3 * (b[1] - b[0]) || Math.abs(v - b[1]) < 1e-3 * (b[1] - b[0]));
+                  const b = PARAM_BOUNDS[k];
+                  const pinned = atBound(k, v);
                   return (
                     <tr key={k} className="border-b border-line/60">
                       <td className="py-0.5 pr-2">
@@ -276,7 +266,7 @@ export function LiveBates() {
                       <td className="num py-0.5 text-right">
                         {sig4(v)}
                         {(k === 'v0' || k === 'theta') && v > 0 && <span className="text-muted"> ({(Math.sqrt(v) * 100).toFixed(0)}% vol)</span>}
-                        {pinned && <span className="ml-1 text-warn" title="At the edge of its calibration range">at bound</span>}
+                        {pinned && <span className="ml-1 text-warn" title="Pinned at its calibration bound: a limit, not an estimate">at {pinned} bound</span>}
                       </td>
                       <td className="num py-0.5 pl-2 text-right text-[11px] text-faint">{b ? `${b[0]} to ${b[1]}` : ''}</td>
                     </tr>
@@ -291,7 +281,7 @@ export function LiveBates() {
                   ['Points in the fit', data?.n ?? '—'],
                   ['Shortest expiry used', data?.min_days !== undefined ? `${data.min_days} days` : '—'],
                   ['Feller 2κθ vs σᵥ²', p.kappa !== undefined && p.theta !== undefined && p.sigma_v !== undefined ? `${(2 * p.kappa * p.theta).toFixed(2)} vs ${(p.sigma_v * p.sigma_v).toFixed(2)}` : '—'],
-                  ['Fitted at', fittedAt ? fittedAt.toLocaleTimeString() : '—'],
+                  ['Fitted at', fittedAt ? utcTime(fittedAt) : '—'],
                   ['Optimiser time', data?.duration_ms !== undefined ? `${data.duration_ms} ms` : '—'],
                 ]}
               />

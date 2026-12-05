@@ -10,7 +10,10 @@
 [![TimescaleDB](https://img.shields.io/badge/TimescaleDB-PG16-FDB515?logo=postgresql&logoColor=white)](https://www.timescale.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-### [Live demo → optiondashboard.site](https://optiondashboard.site)
+### [Live demo → the volatility surface](https://optiondashboard.site/vol)
+
+SVI smiles per expiry, the Bates fit and its residuals, live. The [option chain](https://optiondashboard.site) and the
+[pipeline health](https://optiondashboard.site/system) are one click away.
 
 </div>
 
@@ -37,7 +40,7 @@ The whole backend runs on a **$7/month, 1 GB instance**. Getting there meant red
 
 | Page | What it does |
 |---|---|
-| **Markets** `/` | Underlying, expiry and a calls &#124; strike &#124; puts ladder with IV heat and OI bars. Above the ladder sit the expiry's time left, forward, ATM IV and 1σ move; **More** opens 25Δ RR, straddle, fly, volume, OI, put/call and max pain. Click an ask to add a simulated long, a bid for a short; right-click takes one back off, and `b` / `s` do the same from the keyboard. An optional side panel shows the smile (market vs Bates) and the simulated book. **Most active** and **Watchlist** are separate views. `Ctrl K` searches with queries like `btc 70k call dec`. |
+| **Markets** `/` | Underlying, expiry and a calls &#124; strike &#124; puts ladder with IV heat and OI bars. Above the ladder sit the expiry's time left, forward, ATM IV and 1σ move; **More** opens 25Δ RR, straddle, fly, 24h premium, OI and put/call. The chain opens on the first expiry at least 7 days out, and **Near ATM** shows strikes within ±2σ of the forward. Click an ask to add a simulated long, a bid for a short; right-click takes one back off, and `b` / `s` do the same from the keyboard. An optional side panel shows the smile (market vs Bates) and the simulated book. **Most active** and **Watchlist** are separate views. `Ctrl K` searches with queries like `btc 70k call dec`. |
 | **Contract** `/option/:name` | Live quote with **bid/ask size** (read from Deribit's public ticker every 5 s while the page is open). Shows the **cost of crossing** against mark beside each Add button and whether you already hold the leg. Also: Greeks in natural units, history with window mean and ±1σ/±2σ bands, and the contract's place on its smile. |
 | **Builder** `/builder` | **This book**: strategy templates solved on the live chain; payoff at expiry and on any date with an IV shift and the market-implied distribution; max P&L, breakevens, probability of profit and net Greeks; a spot × vol scenario grid. Hedge ideas are ranked by risk removed per dollar and previewed before you add them. **All books**: every book's P&L and Greeks, all positions, portfolio risk and CSV export. Books can be shared by link. |
 | **Volatility** `/vol` | Strike × expiry IV heatmap, per-expiry SVI smiles with bid/ask whiskers and the Bates overlay, a Bates fit-by-expiry table, ATM term structure and 25Δ RR/BF on a √time axis. CSV and JSON export. |

@@ -1,5 +1,6 @@
 import type { OptionData } from '../types';
 import { askUsd, bidUsd, expiryTime, liquidityScore, MIN_QTY, spreadPct } from '../lib/options';
+import { fixed } from '../lib/format';
 import { YEAR_MS } from './greeks';
 
 export const isCall = (o: OptionData): boolean => o.option_type === 'call';
@@ -74,5 +75,5 @@ export function fmtUsd(n: number): string {
 }
 
 export function fmtDelta(d: number): string {
-  return `${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(2)}Δ`;
+  return `${fixed(d, 2, { sign: true })}Δ`;
 }

@@ -2,8 +2,8 @@ import { memo, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { InfoTip, Pill, Button, Segmented } from '../../ui/primitives';
 import { cx, heat, unit as unitOf } from '../../ui/util';
-import { coin, compactQty, price } from '../../lib/format';
-import { askUsd, bidUsd, markVsMidBps, spreadPct } from '../../lib/options';
+import { coin, deltaText, oiText, price } from '../../lib/format';
+import { askUsd, bidUsd, markVsMidBps, shownIv, spreadPct } from '../../lib/options';
 import { useThrottled } from '../../lib/useThrottled';
 import type { OptionData } from '../../types';
 import { WatchStar } from './ContractParts';
@@ -48,6 +48,7 @@ const ActiveRow = memo(function ActiveRow({ o, selected, unit, ivLo, ivHi, onSel
   const call = isCall(o);
   const bps = markVsMidBps(o);
   const spread = spreadPct(o);
+  const iv = shownIv(o);
   return (
     <tr
       onClick={() => onSelect(o.instrument_name)}
@@ -73,16 +74,16 @@ const ActiveRow = memo(function ActiveRow({ o, selected, unit, ivLo, ivHi, onSel
           </Link>
         </span>
       </th>
-      <td className={TD}>{bid === null ? <span className="text-faint">—</span> : unit === 'usd' ? price(bid) : coin(o.bid_price)}</td>
-      <td className={TD}>{ask === null ? <span className="text-faint">—</span> : unit === 'usd' ? price(ask) : coin(o.ask_price)}</td>
+      <td className={TD}>{bid === null ? <span className="text-faint">—</span> : unit === 'usd' ? price(bid, o.underlying) : coin(o.bid_price)}</td>
+      <td className={TD}>{ask === null ? <span className="text-faint">—</span> : unit === 'usd' ? price(ask, o.underlying) : coin(o.ask_price)}</td>
       <td className={cx(TD, 'text-muted')}>{spread === null ? <span className="text-faint">—</span> : `${(spread * 100).toFixed(1)}%`}</td>
       <td className={cx(TD, 'text-muted')}>{bpsText(bps)}</td>
-      <td className={TD} style={{ background: o.mark_iv > 0 ? heat(unitOf(o.mark_iv, ivLo, ivHi), 0.22) : undefined }}>
-        {o.mark_iv > 0 ? o.mark_iv.toFixed(1) : '—'}
+      <td className={TD} style={{ background: iv !== null ? heat(unitOf(iv, ivLo, ivHi), 0.22) : undefined }}>
+        {iv?.toFixed(1) ?? '—'}
       </td>
-      <td className={cx(TD, 'text-muted')}>{o.delta.toFixed(2).replace('-', '−')}</td>
+      <td className={cx(TD, 'text-muted')}>{deltaText(o.delta)}</td>
       <td className={cx(TD, !(o.volume_usd > 0) && 'text-faint')}>{volumeText(o.volume_usd)}</td>
-      <td className={TD}>{typeof o.open_interest === 'number' ? compactQty(o.open_interest) : <span className="text-faint">—</span>}</td>
+      <td className={TD}>{typeof o.open_interest === 'number' ? oiText(o.open_interest, o.underlying) : <span className="text-faint">—</span>}</td>
       <td className="px-1 text-center">
         <WatchStar instrument={o.instrument_name} />
       </td>
@@ -186,7 +187,7 @@ function FilterBar({
         />
       </span>
       <label className="inline-flex items-center gap-1.5 text-[12px] text-muted">
-        Min 24h vol
+        Min 24h prem
         <select
           value={filters.minVol}
           onChange={(e) => onChange({ ...filters, minVol: Number(e.target.value) })}
@@ -264,9 +265,10 @@ export function ActiveTable({
     let lo = Infinity;
     let hi = -Infinity;
     for (const o of items) {
-      if (o.mark_iv > 0) {
-        lo = Math.min(lo, o.mark_iv);
-        hi = Math.max(hi, o.mark_iv);
+      const iv = shownIv(o);
+      if (iv !== null) {
+        lo = Math.min(lo, iv);
+        hi = Math.max(hi, iv);
       }
     }
     return { lo, hi };
@@ -306,8 +308,8 @@ export function ActiveTable({
               <Th k="delta" sortTitle="Sort by absolute delta" {...th}>
                 Delta
               </Th>
-              <Th k="vol" tip="Traded notional in the last 24 hours, in USD. A dash means no trades reported. Those contracts sort last." {...th}>
-                24h vol
+              <Th k="vol" tip="Premium traded in the last 24 hours, in USD (contracts × trade price, not notional). A dash means no trades reported. Those contracts sort last." {...th}>
+                24h prem
               </Th>
               <Th k="oi" {...th}>
                 OI

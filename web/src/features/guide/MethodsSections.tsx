@@ -67,7 +67,7 @@ export function DataSection() {
       <Terms
         items={[
           ['Marks and IV, ~1/s', 'A WebSocket subscription to Deribit’s markprice.options channel per currency delivers the mark price and mark implied vol of every option that changed, batched about once a second, plus the spot index.'],
-          ['Order books, every 10 s', 'A REST poll of get_book_summary_by_currency brings best bid and ask, open interest, 24h volume and each expiry’s forward. Bids and asks can therefore lag the marks by up to about 10 seconds; the “Bid/ask age” fact and the status bar show by how much.'],
+          ['Order books, every 10 s', 'A REST poll of get_book_summary_by_currency brings best bid and ask, open interest, 24h premium traded (volume_usd: contracts × trade price, not notional) and each expiry’s forward. Bids and asks can therefore lag the marks by up to about 10 seconds; the “Bid/ask age” fact and the status bar show by how much.'],
           ['Forward between polls', 'Each expiry’s forward is refreshed from the live spot index times the basis (forward ÷ index) seen at the last poll.'],
           ['What is tracked', 'Expiries up to about 6 months out and strikes within ±40% of spot when the instrument list is loaded; the list is refreshed every hour and expired contracts are dropped.'],
           ['Derived on our server', <>Greeks and the implied vol of the bid and ask (<A to="black76">Black-76</A>, <A to="iv">IV</A>), and the <A to="bates">Bates model</A> fit once a minute.</>],
@@ -625,7 +625,7 @@ export function BatesSection() {
             ['σᵥ (sigma_v)', 'Volatility of variance. More of it means more smile curvature.'],
             ['ρ (rho)', 'Correlation of price and variance shocks. Negative tilts the smile toward puts (skew).'],
             ['λ (lambda)', 'Expected number of jumps per year.'],
-            ['μ_J (mu_j)', 'Mean log jump size. Negative means jumps tend to be down moves.'],
+            ['μ_J (mu_j)', 'Mean log jump size: the average jump is e^μ_J − 1, up when μ_J is positive and down when it is negative.'],
             ['σ_J (sigma_j)', 'Spread of log jump sizes. Jumps mostly shape the short-dated wings.'],
           ]}
         />
@@ -643,7 +643,7 @@ export function BatesSection() {
         <p>
           A 1 to 6 day smile is steep: the wing IV can double within a few percent of the forward. One Bates parameter set has to price those and the months-out expiries
           together, and it cannot bend that far: when short expiries are let in, vol-of-vol (σ<sub>v</sub>) and jump intensity (λ) run to the edges of their bounds and the
-          long expiries fit worse. Left out, the model&apos;s curve on a short expiry is an extrapolation that misses the market by many vol points (tens of points within hours of
+          long expiries fit worse. Even from 7 days some parameters can end at a bound; the live box and the Volatility page flag them. Left out, the model&apos;s curve on a short expiry is an extrapolation that misses the market by many vol points (tens of points within hours of
           expiry). So the fit stops at 7 days, the per-expiry status reads “Not calibrated” there, and the Markets smile draws a short expiry&apos;s own SVI fit as its reference
           curve instead (<A to="smile">The volatility smile</A>). Under 6 hours to expiry there is no reference curve at all.
         </p>
@@ -986,43 +986,6 @@ export function ExpiryStatsSection() {
         </p>
         <Why>The straddle is the price of the move; the expected move is the size it implies. Compare either with how much you think the underlying will move.</Why>
       </Sub>
-      <Sub title="Max pain">
-        <Formula label="max pain">
-          <munder>
-            <mrow>
-              <mi>arg</mi>
-              <Gap w="0.2em" />
-              <mi>min</mi>
-            </mrow>
-            <mi>S</mi>
-          </munder>
-          <munder>
-            <mo>∑</mo>
-            <mi>K</mi>
-          </munder>
-          <Sb b={<mtext>OI</mtext>} s={<mrow><mtext>call</mtext><mo>,</mo><mi>K</mi></mrow>} />
-          <Fn>max</Fn>
-          <mo>(</mo>
-          <mi>S</mi>
-          <mo>−</mo>
-          <mi>K</mi>
-          <mo>,</mo>
-          <mn>0</mn>
-          <mo>)</mo>
-          <mo>+</mo>
-          <Sb b={<mtext>OI</mtext>} s={<mrow><mtext>put</mtext><mo>,</mo><mi>K</mi></mrow>} />
-          <Fn>max</Fn>
-          <mo>(</mo>
-          <mi>K</mi>
-          <mo>−</mo>
-          <mi>S</mi>
-          <mo>,</mo>
-          <mn>0</mn>
-          <mo>)</mo>
-        </Formula>
-        <p>The listed strike S at which all open options of the expiry would pay out the least in total.</p>
-        <Limits>Not a forecast. It ignores who holds the options and how they are hedged, and strikes outside the tracked ±40% band are not counted.</Limits>
-      </Sub>
       <Sub title="Put/call OI and 25Δ risk reversal">
         <p>
           <span className="font-medium">Put/call OI</span> is total put open interest divided by total call open interest for the expiry; above 1 means more puts outstanding.
@@ -1138,7 +1101,7 @@ export function HedgesSection() {
         <Terms
           items={[
             ['Delta with the perpetual', 'Trade −(net delta) coins of the perpetual. No premium; gamma and vega stay.'],
-            ['Gamma-neutral', 'Buy or sell the most liquid option with |delta| 0.3 to 0.7 in the nearest expiry with over 2 days left, sized to cancel dollar gamma, then flatten delta with the perpetual.'],
+            ['Gamma-neutral', 'Buy or sell the most liquid option with |delta| 0.3 to 0.7 in the expiry carrying most of the book’s gamma (skipping any with 2 days or less), sized to cancel dollar gamma, then flatten delta with the perpetual.'],
             ['Vega-neutral', 'Trade the most liquid at-the-money option of the expiry carrying most of the vega, sized to cancel vega, then flatten delta.'],
             ['Crash / rally protection', 'If the book loses at −20% (or +20%), the cheapest put or put spread (call or call spread) per dollar of payoff at that move, sized to cut that loss in half. Strikes within 15% of the forward on the protected side, short legs up to 30% out.'],
           ]}

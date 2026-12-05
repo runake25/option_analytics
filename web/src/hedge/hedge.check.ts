@@ -261,5 +261,20 @@ for (const kind of ['covered-call', 'protective-put'] as const) {
   ok(!!dp && Math.abs(dp.greeksAfter.delta) < 1e-9, 'delta-perp flattens delta');
 }
 
+// The gamma hedge matches the book's tenor: a short straddle in the far expiry is hedged in that expiry, not in the
+// nearest one with over 2 days left.
+{
+  const far = EXPIRIES[1];
+  const position = {
+    legs: [
+      { instrument: `BTC-${far}-65000-C`, side: -1 as const, qty: 1 },
+      { instrument: `BTC-${far}-65000-P`, side: -1 as const, qty: 1 },
+    ],
+  };
+  const dg = recommendHedges(position, chain, F, { now: NOW }).find((r) => r.id === 'delta-gamma');
+  const opt = dg?.legs.find((l) => l.kind === 'option');
+  ok(!!opt && opt.kind === 'option' && byName.get(opt.leg.instrument)?.expiration === far, `delta-gamma hedges a ${far} book in ${far} (got ${opt && opt.kind === 'option' ? opt.leg.instrument : 'none'})`);
+}
+
 console.log(failures === 0 ? `hedge.check: all ${passes} checks passed` : `hedge.check: ${failures} FAILED, ${passes} passed`);
 if (failures) throw new Error('hedge.check failed');

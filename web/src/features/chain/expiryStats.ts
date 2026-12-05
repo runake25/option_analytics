@@ -16,23 +16,6 @@ export function putCallOiRatio(rows: ChainRow[]): number | null {
   return sumOpenInterest(rows.map((r) => r.put)) / callOi;
 }
 
-/** The listed strike at which open options would expire worth the least in total, or null for an empty chain. */
-export function maxPainStrike(rows: ChainRow[]): number | null {
-  // With no open interest every strike "pays" zero and the answer would just be the lowest strike.
-  const totalOi = sumOpenInterest(rows.map((r) => r.call)) + sumOpenInterest(rows.map((r) => r.put));
-  if (!(totalOi > 0)) return null;
-  let best: { strike: number; payout: number } | null = null;
-  for (const { strike: settle } of rows) {
-    let payout = 0;
-    for (const { strike, call, put } of rows) {
-      payout += (call?.open_interest ?? 0) * Math.max(settle - strike, 0);
-      payout += (put?.open_interest ?? 0) * Math.max(strike - settle, 0);
-    }
-    if (!best || payout < best.payout) best = { strike: settle, payout };
-  }
-  return best?.strike ?? null;
-}
-
 /** Mark IV at `delta`, linearly interpolated between the two quotes that bracket it; null when none do. */
 export function ivAtDelta(options: OptionData[], delta: number): number | null {
   const points = options

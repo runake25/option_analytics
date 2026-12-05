@@ -1,4 +1,4 @@
-import { int, price, coin, moneyCompact } from '../../lib/format';
+import { int, price, coin } from '../../lib/format';
 import { parseExpiry } from '../../lib/expiry';
 import { askUsd, bidUsd } from '../../lib/options';
 import type { OptionData } from '../../types';
@@ -43,9 +43,12 @@ export function hasVolume(v: number | null | undefined): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v > 0;
 }
 
-/** "$1.2M", or "—" when there is no volume figure. */
+const compact1 = new Intl.NumberFormat('en-US', { notation: 'compact', minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+/** "$640", "$1.2K", "$12.0K", "$1.2M": one decimal on every K or M, or "—" when there is no volume figure. */
 export function volumeText(v: number | null | undefined): string {
-  return hasVolume(v) ? moneyCompact(v) : '—';
+  if (!hasVolume(v)) return '—';
+  return v < 1000 ? `$${Math.round(v)}` : `$${compact1.format(v)}`;
 }
 
 export function ivText(v: number | null | undefined): string {
@@ -68,7 +71,7 @@ export function quoteCell(o: OptionData, kind: QuoteKind, mode: 'price' | 'iv', 
   const usd = kind === 'bid' ? bidUsd(o) : askUsd(o);
   if (usd === null) return { text: '—', value: 0 };
   const cn = kind === 'bid' ? o.bid_price : o.ask_price;
-  return unit === 'usd' ? { text: price(usd), value: usd } : { text: coin(cn), value: cn };
+  return unit === 'usd' ? { text: price(usd, o.underlying), value: usd } : { text: coin(cn), value: cn };
 }
 
 import type { ChainRow } from '../../lib/options';
@@ -83,6 +86,23 @@ export function nearTheMoney(rows: ChainRow[], forward: number, n = 10, count = 
   for (let i = 1; i < rows.length; i++) if (Math.abs(rows[i].strike - forward) < Math.abs(rows[best].strike - forward)) best = i;
   const start = Math.max(0, Math.min(rows.length - count, best - Math.floor(count / 2)));
   return rows.slice(start, start + count);
+}
+
+/** "Near ATM" spans this many 1σ moves either side of the forward: about 95% of lognormal outcomes. */
+export const NEAR_SIGMAS = 2;
+
+/**
+ * Rows whose strike lies within `half` of the forward, plus enough to keep at least `minSide` strikes on each side of
+ * it, so a short expiry's tight range still reads as a ladder.
+ */
+export function strikesWithin(rows: ChainRow[], forward: number, half: number, minSide = 3): ChainRow[] {
+  let mid = rows.findIndex((r) => r.strike > forward);
+  if (mid < 0) mid = rows.length;
+  let lo = mid;
+  let hi = mid;
+  while (lo > 0 && (forward - rows[lo - 1].strike <= half || mid - lo < minSide)) lo--;
+  while (hi < rows.length && (rows[hi].strike - forward <= half || hi - mid < minSide)) hi++;
+  return rows.slice(lo, hi);
 }
 
 /**

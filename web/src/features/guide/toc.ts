@@ -55,7 +55,6 @@ export const ALIASES: Record<string, string> = {
   model: 'bates',
   residuals: 'smile',
   'expected-move': 'expiry-stats',
-  'max-pain': 'expiry-stats',
   pop: 'distribution',
   keys: 'shortcuts',
 };

@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, type ReactNode } from 'react';
 import { int } from '../../lib/format';
-import type { ChainRow } from '../../lib/options';
+import { shownIv, type ChainRow } from '../../lib/options';
 import { legLabel, normalizeQty, useWorkspace, type ChainColumn } from '../../store/workspace';
 import type { OptionData } from '../../types';
 import { cx, heat, unit as unitOf } from '../../ui/util';
@@ -12,10 +12,7 @@ type Kind = 'call' | 'put';
 type QuoteMode = 'price' | 'iv';
 type Unit = 'usd' | 'coin';
 
-export const ROW_H = 26;
-/** Height of the sticky header (group row + column row) and of the forward marker, for fitting rows to a height. */
-export const CHAIN_HEAD_H = 51;
-export const FORWARD_H = 18;
+const ROW_H = 26;
 
 /** Second line under a column label: what clicking a quote does, said as a simulation on the column itself. */
 const SUBLABEL: Partial<Record<CellKey, { text: string; tone: string }>> = {
@@ -131,7 +128,8 @@ const Half = memo(function Half(p: HalfProps) {
         }
         const { text } = columnText(k, o, p.unit);
         if (k === 'iv') {
-          const shade = o.mark_iv > 0 ? heat(unitOf(o.mark_iv, p.ivLo, p.ivHi), 0.22) : undefined;
+          const iv = shownIv(o);
+          const shade = iv !== null ? heat(unitOf(iv, p.ivLo, p.ivHi), 0.22) : undefined;
           return (
             <div key={k} role="cell" className={CELL} style={{ background: shade }}>
               {text}
@@ -266,9 +264,9 @@ export function ChainTable(p: ChainTableProps) {
   const minWidth = (single ? orderWidth(p.side === 'call' ? callOrder : putOrder) : orderWidth(callOrder) + orderWidth(putOrder)) + strikeW;
 
   const scroller = useRef<HTMLDivElement>(null);
-  const near = p.rows.length;
   // On expiry or window change, put the forward marker at the vertical centre of the area below the sticky
   // header. While the user has not scrolled, keep it there as the panel is resized (dock opens, window changes).
+  // A strike joining or leaving the ±2σ window as the forward moves does not re-centre: the view stays put.
   useEffect(() => {
     const box = scroller.current;
     if (!box) return;
@@ -301,7 +299,7 @@ export function ChainTable(p: ChainTableProps) {
       box.removeEventListener('pointerdown', stopOnBar);
       ro.disconnect();
     };
-  }, [p.scrollKey, near]);
+  }, [p.scrollKey]);
 
   const cells: ReactNode[] = [];
   let markerDone = p.forward <= 0;

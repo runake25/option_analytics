@@ -316,13 +316,10 @@ export function SmilePanel({
               </span>
             );
           })}
-        <span className="text-[11px] text-faint">
-          <span className="max-md:hidden">Click a chip to add or focus it; right-click, × or Delete removes it.</span>
-          <span className="md:hidden">Tap a chip to add or focus it; × removes it.</span> Dots and whiskers show the focused expiry.
-        </span>
+        <span className="text-[11px] text-faint">Quotes: focused expiry</span>
       </div>
       {!f ? (
-        <Empty title="Pick an expiry">Choose at least one fitted expiry above.</Empty>
+        <Empty title="No expiry selected" />
       ) : (
         <>
           <div className="flex min-h-0 flex-1 flex-col px-1 pt-1">

@@ -20,6 +20,8 @@ const DASH = '—';
 
 /** A check's tier as a text colour (Watch and Degraded both amber; Unknown uncoloured). */
 const toneOf = (t: Tier): string | undefined => (t === 'ok' ? 'text-pos' : t === 'down' ? 'text-neg' : t === 'unknown' ? undefined : 'text-warn');
+/** A cumulative counter beside its health check: plain while the check is healthy (old counts only), its tier colour otherwise. */
+const countToneOf = (t: Tier): string | undefined => (t === 'ok' ? 'text-fg' : toneOf(t));
 /** Counters that should be zero: muted at zero, amber otherwise. */
 const countTone = (n: number) => (n > 0 ? 'text-warn' : 'text-muted');
 
@@ -54,12 +56,14 @@ function Group({ title, note }: { title: string; note?: string }) {
 }
 
 /** Fallbacks seen while this page has watched (the server's counter is cumulative since start). */
-function redisWindow(h: Sample[]) {
-  const seen = series(h, (x) => x.pipeline?.publisher.redis_fallbacks);
+/** Change of a cumulative counter over the readings this page has seen, for the "+N in M min" line. */
+function watchedWindow(h: Sample[], counter: (m: Metrics) => number | undefined) {
+  const seen = series(h, counter);
   const recent = seen.length >= 2 ? Math.max(0, seen[seen.length - 1] - seen[0]) : null;
   const minutes = h.length >= 2 ? Math.max(1, Math.round((h[h.length - 1].at - h[0].at) / 60_000)) : 0;
   return { recent, minutes };
 }
+const watchedSub = (w: { recent: number | null; minutes: number }) => (w.recent === null ? undefined : w.recent > 0 ? `+${num0(w.recent)} in ${w.minutes} min` : `none in ${w.minutes} min`);
 
 const ago = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -210,7 +214,8 @@ const redisTip =
 function ReliabilityPanel({ m, h, live, tone }: { m: Metrics; h: Sample[]; live: ReturnType<typeof useLive>; tone: { redis?: string; writes?: string } }) {
   const feed = m.pipeline?.feed;
   const pub = m.pipeline?.publisher;
-  const redis = redisWindow(h);
+  const redis = watchedWindow(h, (x) => x.pipeline?.publisher.redis_fallbacks);
+  const writes = watchedWindow(h, (x) => x.persistence_worker?.errors_count);
   const fb = pub?.redis_fallbacks ?? 0;
   const err = pub?.last_redis_error || 'None';
   const errors = m.persistence_worker?.errors_count ?? 0;
@@ -218,7 +223,7 @@ function ReliabilityPanel({ m, h, live, tone }: { m: Metrics; h: Sample[]; live:
   const restPoll = series(h, (x) => x.pipeline?.feed.last_poll_ms);
   const reconnects = feed?.reconnects ?? 0;
   return (
-    <Panel title="Reliability" actions={<span className="text-[11px] text-muted">zero is muted, anything else amber</span>}>
+    <Panel title="Reliability">
       <div className={GRID}>
         <Group title="Sequence" note="this tab" />
         <Row label="Gaps" tip="Missing batches this browser noticed since the page loaded (a jump in the sequence number)." value={num0(live.gaps)} tone={countTone(live.gaps)} />
@@ -237,12 +242,12 @@ function ReliabilityPanel({ m, h, live, tone }: { m: Metrics; h: Sample[]; live:
         <Row
           label="Redis fallbacks"
           tip={redisTip}
-          sub={redis.recent === null ? undefined : redis.recent > 0 ? `+${num0(redis.recent)} in ${redis.minutes} min` : `none in ${redis.minutes} min`}
+          sub={watchedSub(redis)}
           value={num0(fb)}
           tone={fb > 0 ? tone.redis ?? 'text-warn' : 'text-muted'}
         />
         <Row label="Last Redis error" value={err.length > 26 ? `${err.slice(0, 25)}…` : err} tone={err === 'None' ? 'text-muted' : undefined} />
-        <Row label="History write errors" tip="Failed history writes since the service started." value={num0(errors)} tone={errors > 0 ? tone.writes ?? 'text-warn' : 'text-muted'} />
+        <Row label="History write errors" tip="Failed once-a-minute history writes since the service started. Only ones while this page watches raise the health tier." sub={watchedSub(writes)} value={num0(errors)} tone={errors > 0 ? tone.writes ?? 'text-warn' : 'text-muted'} />
         <Row label="History snapshots" tip="Average since the service started; snapshots are written in bursts to TimescaleDB." sub={`${num0(m.persistence_worker?.snapshots_written ?? 0)} total`} value={snapPerMin === null ? DASH : `${num0(snapPerMin)}/min`} />
       </div>
     </Panel>
@@ -276,7 +281,7 @@ function RuntimePanel({ m, h, now }: { m: Metrics; h: Sample[]; now: number }) {
   const eth = jobOf(useModel('ETH'), now);
   const heapIdle = rt.heap_idle;
   return (
-    <Panel title="Runtime and jobs" actions={<GuideLink anchor="bates" label="Bates model" />} className="md:col-span-2 xl:col-span-1">
+    <Panel title="Runtime and jobs" actions={<GuideLink anchor="bates" label="The Bates calibration" />} className="md:col-span-2 xl:col-span-1">
       <div className={GRID}>
         <Group title="Go runtime" />
         <Row label="Last GC pause" tip="Stop-the-world pause of the most recent garbage collection." sub={`${num0(rt.num_gc)} runs`} value={`${num1(rt.gc_pause_ms)} ms`} />
@@ -323,10 +328,7 @@ export default function SystemPage() {
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1.5 pt-1">
       <div className="min-w-0">
         <h1 className="text-[16px] font-semibold">System</h1>
-        <p className="text-[12px] text-muted">
-          How data gets from Deribit to your browser: Deribit, the Go service, Redis, then the WebSocket. Refreshes every 5 seconds; trends cover what this page has seen.
-          {m && h.length < 3 && <span className="text-faint"> Trend lines fill in over the next few readings.</span>}
-        </p>
+        <p className="text-[12px] text-muted">Deribit → Go service → Redis → WebSocket · read every 5 s, trends since this page opened</p>
       </div>
       <div className="ml-auto flex items-center gap-3 text-[12px] text-muted">
         {m && (
@@ -351,7 +353,7 @@ export default function SystemPage() {
           {summary}
           {error ? (
             <Empty title="Diagnostics unavailable">
-              <span className="block">The metrics endpoint did not answer, so there are no figures to show yet. The backend may be restarting.</span>
+              <span className="block">/api/metrics did not answer.</span>
             </Empty>
           ) : (
             <SkeletonRows rows={12} />
@@ -372,7 +374,7 @@ export default function SystemPage() {
         <div className="grid grid-cols-1 gap-1.5 md:grid-cols-2 xl:grid-cols-3">
           <LatencyPanel m={m} h={h} live={live} tick={h.length ? h[h.length - 1].at : 0} />
           <ThroughputPanel m={m} h={h} />
-          <ReliabilityPanel m={m} h={h} live={live} tone={{ redis: redisCheck && toneOf(redisCheck.tier), writes: toneOf(tierOf(health, 'writes')) }} />
+          <ReliabilityPanel m={m} h={h} live={live} tone={{ redis: redisCheck && countToneOf(redisCheck.tier), writes: countToneOf(tierOf(health, 'writes')) }} />
           <RuntimePanel m={m} h={h} now={now} />
         </div>
       </div>

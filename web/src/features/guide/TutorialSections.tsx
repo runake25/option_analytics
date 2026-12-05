@@ -75,13 +75,13 @@ export function MarketsSection() {
     >
       <Sub title="Expiry strip and expiry facts">
         <p>
-          One chip per expiry, by date; hover a chip for its time left. The page opens on the front expiry, as a venue’s chain does. <Kbd>[</Kbd> and <Kbd>]</Kbd> step
+          One chip per expiry, by date; hover a chip for its time left. The page opens on the first expiry at least 7 days out: Deribit lists a daily every day, and one with hours left is mostly settled rows. <Kbd>[</Kbd> and <Kbd>]</Kbd> step
           through expiries.
         </p>
         <p>
           The line under the strip describes the selected expiry: when it settles (08:00 UTC) and the time left, the <span className="font-medium">forward</span> with its
           distance from the index in the top bar (the basis), this expiry’s <span className="font-medium">ATM IV</span> and the 1σ move it implies.
-          “More” opens the 25Δ risk reversal and butterfly, the ATM straddle, 24h volume, open interest, put/call OI and max pain. The top bar’s price is the Deribit index (spot); strikes are judged
+          “More” opens the 25Δ risk reversal and butterfly, the ATM straddle, 24h premium traded, open interest and put/call OI. The top bar’s price is the Deribit index (spot); strikes are judged
           against each expiry’s forward. How each is computed: <A to="expiry-stats">Expiry facts</A>.
         </p>
       </Sub>
@@ -91,12 +91,12 @@ export function MarketsSection() {
             ['Bid / Ask', 'Best quotes on Deribit, headed “sim sell” and “sim buy”. Click one to add a simulated leg of the click size: the ask buys (long), the bid sells (short). Right-click the ask to take the click size off your long, the bid off your short. No order is ever sent.'],
             ['IV', <>Deribit’s mark implied vol, shaded from the lowest to the highest IV in the expiry.</>],
             ['Delta, OI', 'Shown by default. Delta is per $1 move; the bar behind OI is relative to the busiest strike.'],
-            ['Columns menu', 'Adds 24h volume, gamma, vega, theta and the mark price. Each option in the menu explains itself. When the ladder is too narrow for every chosen column, the least used ones step aside (the menu shows which) rather than being cut off at the edge.'],
+            ['Columns menu', 'Adds 24h premium traded, gamma, vega, theta and the mark price. Each option in the menu explains itself. When the ladder is too narrow for every chosen column, the least used ones step aside (the menu shows which) rather than being cut off at the edge.'],
           ]}
         />
         <Terms
           items={[
-            ['Near ATM / All strikes', 'Near ATM shows as many strikes either side of the forward as fit the panel. All strikes shows every tracked strike (within about ±40% of spot).'],
+            ['Near ATM / All strikes', 'Near ATM shows the strikes within ±2σ of the forward, σ being the 1σ move implied by this expiry’s ATM IV, and at least three either side. All strikes shows every tracked strike (within about ±40% of spot).'],
             ['USD / Coin', 'Deribit quotes options in the coin (BTC or ETH). USD is the coin price times the expiry’s forward. Coin shows 4 decimals.'],
             ['Price / IV', <>Bid and ask cells show either premiums or the implied vol of those quotes, solved on our server from the quoted price (<A to="iv">details</A>).</>],
           ]}
@@ -120,10 +120,10 @@ export function MarketsSection() {
       </Sub>
       <Sub title="Most active and Watchlist">
         <p>
-          Both are links at the right end of the chain’s toolbar; “← Chain” goes back. <span className="font-medium">Most active</span> lists every contract of the underlying across all expiries, sorted by 24h volume. Click any header to sort. Filters narrow it:
+          Both are links at the right end of the chain’s toolbar; “← Chain” goes back. <span className="font-medium">Most active</span> lists every contract of the underlying across all expiries, sorted by 24h premium traded. Click any header to sort. Filters narrow it:
           “OTM only” keeps one contract per strike, the out-of-the-money one (a call and a put at the same strike share one IV on Deribit), and “Liquid
           only” keeps contracts with a bid, an ask and a spread of at most 10% of mid. Turn either off to see everything. You can also keep calls or puts only, or set a minimum
-          24h volume. The “Mark vs mid” column shows where Deribit’s mark sits against the book mid, in basis points: large values flag wide or stale books.
+          24h premium. The “Mark vs mid” column shows where Deribit’s mark sits against the book mid, in basis points: large values flag wide or stale books.
         </p>
         <p>
           <span className="font-medium">Watchlist</span> is the same table for the contracts you starred.
@@ -291,7 +291,7 @@ export function SystemSection() {
         Below the summary are the numbers an engineer running the pipeline looks at. <span className="font-medium">Latency</span> is a percentile table per stage (exchange to
         store, stream handling, and publish to this tab, measured in your browser from the server’s publish time), with a trend of the 95th. <span className="font-medium">Throughput</span>{' '}
         covers messages in, updates handled, batches out and bytes published. <span className="font-medium">Reliability</span> counts sequence gaps and resyncs, stream
-        reconnects, the REST poll, Redis fallbacks and history write errors, muted at zero. <span className="font-medium">Runtime and jobs</span> shows garbage collection, heap,
+        reconnects, the REST poll, Redis fallbacks and history write errors since start, with the change while the page has been open. <span className="font-medium">Runtime and jobs</span> shows garbage collection, heap,
         goroutines and the Bates calibration’s wall time against its 3 second budget. Trends cover what the page has seen. The status bar at the bottom of every page shows the
         short version: connection, mark and bid/ask age. The latest Bates fit and its parameters live on the Volatility page.
       </p>
