@@ -70,6 +70,7 @@ type shardRun struct {
 	channels []string
 	cancel   context.CancelFunc
 	done     chan struct{}
+	lastData atomic.Int64 // unix nanos of the last market data this shard delivered; 0 = none yet
 }
 
 func (r *shardRun) stop() {
@@ -182,7 +183,7 @@ func (f *Feed) restartStreamsLocked() {
 		r := &shardRun{channels: channels, cancel: cancel, done: make(chan struct{})}
 		go func() {
 			defer close(r.done)
-			f.runShard(ctx, id, channels)
+			f.runShard(ctx, id, r)
 		}()
 		f.running[id] = r
 		n++
@@ -290,10 +291,30 @@ func (f *Feed) loaded() bool {
 	return len(f.names) > 0
 }
 
-// Connected reports whether every shard connection has delivered data.
+// freshWindow is how recently every shard must have delivered market data for
+// the feed to count as connected. Longer than a reconnect blip (~1-3 s), so one
+// connection cycling does not fail readiness while the rest of the chain flows;
+// shorter than the data-age limit, so a shard that stays dark does. A variable
+// so tests can shorten it.
+var freshWindow = 10 * time.Second
+
+// Connected reports whether every running shard has delivered market data
+// within freshWindow: the whole chain is live, not merely every socket open.
 func (f *Feed) Connected() bool {
-	n := f.shards.Load()
-	return n > 0 && f.shardsUp.Load() == n
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, r := range f.running {
+		if r == nil {
+			continue
+		}
+		n++
+		last := r.lastData.Load()
+		if last == 0 || time.Since(time.Unix(0, last)) > freshWindow {
+			return false
+		}
+	}
+	return n > 0
 }
 
 // Status is exposed on /api/metrics and /health/ready.

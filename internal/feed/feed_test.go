@@ -500,3 +500,38 @@ func TestBackoffIsCappedForAMarketDataFeed(t *testing.T) {
 		t.Errorf("maxBackoff = %v: after a long outage the feed would stay dark that long once Deribit is back", maxBackoff)
 	}
 }
+
+// Readiness asks "is every part of the chain fresh?", not "is every connection
+// up this instant": a one-shard blip shorter than the window keeps it ready, a
+// shard silent for longer does not.
+func TestConnectedToleratesABriefShardBlipButNotASilentShard(t *testing.T) {
+	oldWin, oldBackoff := freshWindow, initialBackoff
+	freshWindow, initialBackoff = 300*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { freshWindow, initialBackoff = oldWin, oldBackoff })
+
+	d := newFakeDeribit(t)
+	names := syntheticNames(40)
+	f, _ := startFeed(t, d, 2, names)
+	eventually(t, "two shards subscribed", func() bool { return len(d.live()) == 2 })
+	tick := json.RawMessage(`{"instrument_name":"` + fixtureName + `","timestamp":1,"mark_price":0.01}`)
+	for _, c := range d.live() {
+		c.push("ticker."+fixtureName+".100ms", tick)
+	}
+	eventually(t, "ready once both shards deliver", f.Connected)
+
+	first := d.live()[0]
+	first.ws.Close() // a blip: that shard reconnects, but delivers nothing yet
+	eventually(t, "the shard reconnected", func() bool { return len(d.all()) == 3 })
+	if !f.Connected() {
+		t.Error("a blip shorter than the freshness window made the feed not ready")
+	}
+	time.Sleep(2 * freshWindow)
+	for _, c := range d.live() {
+		if c != d.all()[2] {
+			c.push("ticker."+fixtureName+".100ms", tick) // only the untouched shard keeps delivering
+		}
+	}
+	if f.Connected() {
+		t.Error("a shard silent for longer than the window still counts as ready")
+	}
+}

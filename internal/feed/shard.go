@@ -47,10 +47,10 @@ var initialBackoff = time.Second
 var streamSilence = 5 * time.Second
 
 // runShard keeps one connection carrying channels alive until ctx is cancelled.
-func (f *Feed) runShard(ctx context.Context, id int, channels []string) {
+func (f *Feed) runShard(ctx context.Context, id int, r *shardRun) {
 	backoff := initialBackoff
 	for ctx.Err() == nil {
-		delivered, err := f.stream(ctx, channels)
+		delivered, err := f.stream(ctx, r)
 		if ctx.Err() != nil {
 			return
 		}
@@ -91,7 +91,8 @@ type indexData struct {
 // stream runs one connection: heartbeat, chunked subscribe, then the read loop.
 // It reports whether the connection delivered market data before it ended.
 // Only this goroutine writes to conn, so no write lock is needed.
-func (f *Feed) stream(ctx context.Context, channels []string) (delivered bool, err error) {
+func (f *Feed) stream(ctx context.Context, r *shardRun) (delivered bool, err error) {
+	channels := r.channels
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second, EnableCompression: true}
 	conn, _, err := dialer.DialContext(ctx, f.cfg.WSURL, nil)
 	if err != nil {
@@ -149,6 +150,7 @@ func (f *Feed) stream(ctx context.Context, channels []string) (delivered bool, e
 			}
 		case m.Method == "subscription":
 			lastData = start
+			r.lastData.Store(start.UnixNano())
 			if !up {
 				up = true
 				f.shardsUp.Add(1)
