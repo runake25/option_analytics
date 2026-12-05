@@ -21,18 +21,34 @@ export function contractTitle(o: OptionData): string {
   return `${o.underlying} ${int(o.strike)} ${isCall(o) ? 'Call' : 'Put'}`;
 }
 
+// A code names a fixed date, and every live commit re-renders the strip and the chain header with it, so each
+// format is computed once per code.
+const expiryDates = new Map<string, string>();
+const expiryShorts = new Map<string, string>();
+
 /** "27 Nov 2026" from a Deribit code. */
 export function expiryDate(code: string): string {
-  const d = parseExpiry(code);
-  return d ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : code;
+  let out = expiryDates.get(code);
+  if (out === undefined) {
+    const d = parseExpiry(code);
+    out = d ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : code;
+    expiryDates.set(code, out);
+  }
+  return out;
 }
 
 /** "27 Nov '26". */
 export function expiryShort(code: string): string {
-  const d = parseExpiry(code);
-  if (!d) return code;
-  const s = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-  return `${s} '${String(d.getUTCFullYear()).slice(2)}`;
+  let out = expiryShorts.get(code);
+  if (out === undefined) {
+    const d = parseExpiry(code);
+    if (d) {
+      const s = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+      out = `${s} '${String(d.getUTCFullYear()).slice(2)}`;
+    } else out = code;
+    expiryShorts.set(code, out);
+  }
+  return out;
 }
 
 /**
