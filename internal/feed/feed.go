@@ -54,6 +54,7 @@ type Feed struct {
 	runCtx       context.Context
 	running      []*shardRun // by shard id; nil where a shard has no channels
 	bootstrapped bool
+	load         func() error // lists the universe; LoadUniverse, replaced in tests
 
 	// Counters shared by all shards.
 	shardsUp   atomic.Int64 // connections that have delivered data
@@ -84,13 +85,15 @@ func New(cfg Config, store *state.Store, latency *metrics.LatencyTracker, freshn
 	if cfg.WSURL == "" {
 		cfg.WSURL = DeribitWSURL
 	}
-	return &Feed{cfg: cfg, store: store, latency: latency, freshness: freshness}
+	f := &Feed{cfg: cfg, store: store, latency: latency, freshness: freshness}
+	f.load = f.LoadUniverse
+	return f
 }
 
 // LoadUniverse lists the instruments, hands the set to the store and the
 // streams, and on the first call seeds the store with a REST book snapshot so
-// the API has data before the first ticker arrives. It must succeed once before
-// Run. Later calls only change what is tracked, because a REST snapshot is older
+// the API has data before the first ticker arrives. Run retries it until it
+// succeeds once. Later calls only change what is tracked, because a REST snapshot is older
 // than what the streams have already delivered.
 func (f *Feed) LoadUniverse() error {
 	var names []string
@@ -215,9 +218,24 @@ func partition(names, currencies []string, shards int) [][]string {
 	return out
 }
 
-// Run blocks until ctx is cancelled. It starts the streams on the universe
-// LoadUniverse found and keeps the universe fresh.
+// Run blocks until ctx is cancelled. If no universe has been loaded yet (Deribit
+// was unreachable at start), it keeps retrying with capped backoff, so the
+// service serves HTTP throughout and starts streaming as soon as Deribit
+// answers. Then it starts the streams and keeps the universe fresh.
 func (f *Feed) Run(ctx context.Context) {
+	for backoff := initialBackoff; !f.loaded(); backoff = min(backoff*2, maxBackoff) {
+		err := f.load()
+		if err == nil {
+			break
+		}
+		logger.Log.Warn("Instrument listing failed, retrying", zap.Error(err), zap.Duration("retry_in", backoff))
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+	}
+
 	f.mu.Lock()
 	f.runCtx = ctx
 	f.restartStreamsLocked()
@@ -225,7 +243,7 @@ func (f *Feed) Run(ctx context.Context) {
 
 	go f.every(ctx, time.Minute, f.pruneExpired)
 	go f.every(ctx, f.cfg.UniverseRefresh, func(context.Context) {
-		if err := f.LoadUniverse(); err != nil {
+		if err := f.load(); err != nil {
 			logger.Log.Warn("Universe refresh failed", zap.Error(err))
 		}
 	})
@@ -263,6 +281,13 @@ func (f *Feed) pruneExpired(context.Context) {
 	}
 	f.mu.Unlock()
 	f.setInstruments(live)
+}
+
+// loaded reports whether a universe has been listed at least once.
+func (f *Feed) loaded() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.names) > 0
 }
 
 // Connected reports whether every shard connection has delivered data.

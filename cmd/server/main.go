@@ -102,15 +102,11 @@ func main() {
 	latencyTracker := metrics.NewLatencyTracker(10000)
 	freshnessTracker := metrics.NewFreshnessTracker(5000)
 	deribitFeed := feed.New(cfg, store, latencyTracker, freshnessTracker)
-	for attempt := 1; ; attempt++ {
-		if err := deribitFeed.LoadUniverse(); err == nil {
-			break
-		} else if attempt >= 10 || ctx.Err() != nil {
-			log.Fatalf("could not load instruments from Deribit: %v", err)
-		} else {
-			logger.Log.Warn("Instrument load failed, retrying", zap.Int("attempt", attempt), zap.Error(err))
-			time.Sleep(time.Duration(attempt) * 2 * time.Second)
-		}
+	// One attempt up front so the first clients get a full chain. If Deribit is
+	// unreachable the service starts anyway: Run keeps retrying, readiness stays
+	// 503 until data flows, and HTTP serves throughout.
+	if err := deribitFeed.LoadUniverse(); err != nil {
+		logger.Log.Warn("Deribit unreachable at start, serving while the feed retries", zap.Error(err))
 	}
 	go deribitFeed.Run(ctx)
 

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -429,5 +430,37 @@ func TestShardReconnectsWhenMarketDataStalls(t *testing.T) {
 	}
 	if f.Status()["reconnects"].(uint64) < 1 {
 		t.Errorf("stall not counted as a reconnect")
+	}
+}
+
+// If Deribit is unreachable when the service starts, Run keeps trying to list
+// the instruments and starts streaming as soon as it can, instead of giving up.
+func TestRunRetriesTheFirstUniverseLoadUntilDeribitAnswers(t *testing.T) {
+	oldBackoff := initialBackoff
+	initialBackoff = 10 * time.Millisecond
+	t.Cleanup(func() { initialBackoff = oldBackoff })
+
+	d := newFakeDeribit(t)
+	store := state.New()
+	f := New(Config{Currencies: []string{"BTC"}, Shards: 1, WSURL: d.url()}, store,
+		metrics.NewLatencyTracker(100), metrics.NewFreshnessTracker(100))
+	names := syntheticNames(5)
+	var calls atomic.Int32
+	f.load = func() error {
+		if calls.Add(1) < 4 {
+			return fmt.Errorf("deribit unreachable")
+		}
+		store.SetUniverse(names)
+		f.setInstruments(names)
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go f.Run(ctx)
+	eventually(t, "streams start after the listing succeeds", func() bool {
+		return len(d.live()) == 1 && len(d.live()[0].subscribed()) == len(channelSet(names, []string{"BTC"}))
+	})
+	if n := calls.Load(); n != 4 {
+		t.Errorf("listing attempted %d times, want 4 (3 failures then success)", n)
 	}
 }
