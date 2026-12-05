@@ -39,7 +39,7 @@ rows. The history SQL itself is therefore NOT exercised, only the Go that consum
 | metrics-01 | stale-or-lost-data (metric) | Freshness tracker discards every sample older than 10 s, so a stale feed reads as zero latency | `TestAudit_metrics01_FreshnessReportsAFeedThatIsFarBehind` |
 | cfg-01 | edge | `envFloat("NaN"/"Inf")` returns the non-finite value instead of the default | `TestAudit_cfg01_EnvFloatRejectsNonFiniteValues` |
 
-### api-01  `internal/api/validation.go:93`
+### api-01  `internal/api/validation.go:95`
 `WriteValidationError` does `fmt.Fprintf(w, "{\"error\":\"%s\"}", err.Error())` and the message echoes the caller's input
 (`validation.go:25,29,33`). Input `?start_time=a"b` returns `{"error":"invalid start_time format: must be RFC3339, got a"b"}`.
 Right: a JSON document any client can parse (a newline, backslash or quote in the input breaks it; `time.Parse` errors also quote their input).
@@ -48,12 +48,12 @@ Right: a JSON document any client can parse (a newline, backslash or quote in th
 `w.Header().Set("X-Max-Rows", string(rune(maxRows)))` for 1000 gives `"Ϩ"` (U+03E8). Right: `"1000"` (`strconv.Itoa`).
 `AddTruncationHeaders` has no caller today, hence latent.
 
-### api-03  `internal/api/history.go:228` (query) before `:233` (parse)
+### api-03  `internal/api/history.go:246` (query) before `:257` (parse)
 `GetParsedInstrument` runs after `db.Query`. `ValidateInstrumentName` only checks length, so
 `/api/history/NOT-AN-INSTRUMENT` (17 chars) issues the history query, then returns 400. Also, with the database down it returns a
 500 instead of the 400 it can decide locally. Right: parse first, query only for a name that parses. Test asserts 400 and zero queries (got 1).
 
-### api-04  `internal/api/history.go:224-228` and `:236`
+### api-04  `internal/api/history.go:246-252`
 `http.Error(w, fmt.Sprintf("{\"error\":\"database query failed: %v\"}", err), 500)`: Content-Type is `text/plain`,
 the message holds the driver error (`relation "option_ticks" does not exist (SQLSTATE 42P01)`, which contains quotes so the body is
 not valid JSON) and in real deployments pgx connect errors include host, user and database name. Right: valid JSON, `application/json`,
@@ -67,7 +67,7 @@ Right (T = 30/365 = 0.082192): `S*N(d1)-K*N(d2)` = 5713.7675 (`math.Erf`, checke
 so the lookup-table interpolation error is only 0.0007). Error 1.95 USD, 0.034 %, and it is systematic: `price_deviation` and its z-score inherit a constant bias.
 Test tolerance is 0.25 USD.
 
-### api-06  `internal/api/history.go:276-326`, encode at `helpers.go:60`
+### api-06  `internal/api/history.go:276-326`, encode at `internal/api/helpers.go:60`
 The columns are Postgres `REAL`, which stores NaN, and `AVG` propagates it into the whole bucket. Scanning gives NaN, `sonic` cannot encode it,
 and `WriteJSONResponse` answers 500 `failed to encode response` for the entire window (every other bucket included), and the failure is not cached so it repeats.
 Nothing sanitises values on the way in either (`persistence_worker.go:117-130` writes whatever the store holds). Right: 200 with that field dropped or null.
@@ -77,7 +77,7 @@ Latent: I could not find a path that puts NaN into the store today (`Black76Gree
 Every optional float is `omitempty`. A bucket whose z-score is exactly 0 (a value equal to the window mean, which any odd symmetric window has) and a bucket with
 open interest 0 are indistinguishable from NULL and the keys vanish. Right: 0 serialised as `0`, NULL as absent or `null`. The web client currently ignores the z columns, so no UI impact today.
 
-### api-08  `cmd/server/main.go:215-216` with `api/handlers.go` CORSMiddleware
+### api-08  `cmd/server/main.go:196-197` with `api/handlers.go` CORSMiddleware
 gorilla/mux only runs `Use` middleware for a matched route. Every route is `.Methods("GET")` (the exceptions have no OPTIONS either), so a preflight `OPTIONS`
 gets 405 with no `Access-Control-*` headers and the `OPTIONS` branch in `CORSMiddleware` is dead code. Reproduced by mounting the middleware on a mux router exactly as main does
 (main itself is not importable). Impact: any cross-origin request that needs a preflight (custom header such as `Authorization`) fails in a browser; the app's own `fetch` calls are simple GETs behind nginx so nothing shows today.
@@ -96,12 +96,12 @@ and `GetOptions` returns options sorted by instrument name, so the "spot" is the
 `spot_price` is 104000 in one order and 100000 in the other. Right: one value regardless of order, ideally the index price (the handler is not given it).
 Root cause is in `compute` (another seam); reachable and visible through the api handler, so reported here.
 
-### api-12  `internal/api/handlers.go:226-230`
+### api-12  `internal/api/handlers.go:225-228`
 `getFloatParam(r, "max_moneyness", 1.3, minMoneyness, 3.0)` range-checks only a supplied value; the default 1.3 is returned unchecked.
 `min_moneyness` may be as large as 2.0 so `?interpolate=true&min_moneyness=1.5` runs the grid over [1.5, 1.3] and returns 200 with `calls: []`, `puts: []`
-even when strikes at 1.5/1.7/1.9 x spot exist. Right: a max no smaller than min, or a 400. Same for `min_days` > default `max_days`? (not possible: 365 = max allowed min).
+even when strikes at 1.5/1.7/1.9 x spot exist. Right: a max no smaller than min, or a 400. (`min_days` cannot exceed its default max of 365, so only moneyness is affected.)
 
-### db-01  `internal/database/persistence_worker.go:136,147`
+### db-01  `internal/database/persistence_worker.go:142,148`
 `atomic.AddUint64(&w.snapshotsWritten, 1)` runs before the insert (so a failed snapshot counts), then `AddUint64(..., uint64(len(options)))` runs after it.
 Test A: forced failure, `snapshots_written` is 1, want 0. Test B: one good snapshot of 3 options, `snapshots_written` is 4, want 1 (or, if the metric is meant as rows,
 3 and the pre-increment is the bug; either way 4 is wrong). Surfaces on `/api/metrics` `persistence_worker.snapshots_written`.
@@ -110,7 +110,7 @@ Test A: forced failure, `snapshots_written` is 1, want 0. Test B: one good snaps
 `NewPersistenceWorker(..., 0)` is accepted; `Start` then panics in the goroutine with "non-positive interval for NewTicker", killing the server process.
 Not reachable from main today (`envDuration` rejects <= 0), hence latent.
 
-### db-03  `internal/database/persistence_worker.go:116-132`
+### db-03  `internal/database/persistence_worker.go:117-132`
 `GetOptions` filters only `MarkPrice > 0`. `state.ApplyMarkPrices` (store.go:200-203) sets `MarkPrice` while `UnderlyingPrice` stays 0 until the basis and spot are known,
 so such an option is written with `underlying_price = 0`. The history SQL averages `mark_price * underlying_price`, so that row contributes 0 USD to its bucket.
 Right: skip ticks without a forward (the column is NOT NULL, a 0 is not an observation). Whether this window is reachable in production (start-up before the first book summary) is not proven; test uses a store-shaped input.
@@ -128,12 +128,12 @@ Right: error, like an unknown option type.
 `/api/history/BTC-25OCT26-<n>-C` for n = 1..N grows a `sync.Map` without limit. After 200,000 distinct names the map holds 200,000 entries (test bound 50,000; Deribit lists a few thousand BTC/ETH options).
 Right: parse without caching for names not in the live universe, or a bounded cache. nginx limits to 100 r/s, which still means 360k entries per hour.
 
-### metrics-01  `internal/metrics/freshness.go:62-66`
+### metrics-01  `internal/metrics/freshness.go:64`
 `if latency < 0 || latency > 10*time.Second { return }` is commented as "bad timestamp", but a feed that is 30 s behind produces exactly these latencies.
 50 samples 30 s old: `Count 0`, `P50Us 0` (identical to a tracker that never received data, and to a perfect feed). Right: record them (cap or flag only negative skew).
 `last_update_ms` also starts at construction time, so an idle tracker reports a fresh update.
 
-### cfg-01  `cmd/server/main.go:263-268`
+### cfg-01  `cmd/server/main.go:266-271`
 `envFloat` uses `strconv.ParseFloat`, which accepts `NaN`/`Inf`. `MAX_STRIKE_DISTANCE=NaN`: `distance <= NaN` is false for every instrument (`deribit/instruments.go:213`), the universe is empty
 and the 10-attempt startup loop ends in `log.Fatalf`; `=Inf` or `+Inf` keeps every strike; `-Inf` keeps none. Right: fall back to the default like any other unparseable value. (Negative finite values have the same empty-universe effect and are not tested; `envInt` also accepts 0 and negatives for `EXPIRY_MONTHS`.)
 
@@ -143,7 +143,7 @@ and the 10-attempt startup loop ends in `log.Fatalf`; `=Inf` or `+Inf` keeps eve
   and policy refreshes cover only the buckets fully inside `[now - start_offset, now - end_offset)`. So the last visible bucket is: 1 min cagg, 1-2 min old; 15 min cagg, 15-30 min old
   (refresh every 15 min, bucket must be complete); 1 h cagg, 1-2 h old. The 4h/24h/7d charts therefore end up to 2 h before "now" while the contract page also shows live values.
   Not reproduced: no TimescaleDB without Docker here. Fix to check: `ALTER MATERIALIZED VIEW ... SET (timescaledb.materialized_only = false)`.
-- sql-02 `docker-compose.prod.yml:49` healthcheck `pg_isready` goes through the unix socket. During first-boot init the entrypoint runs a temporary socket-only server, so the container can report healthy
+- sql-02 `docker-compose.prod.yml:53` healthcheck `pg_isready` goes through the unix socket. During first-boot init the entrypoint runs a temporary socket-only server, so the container can report healthy
   while `01-03_*.sql` are still running and TCP is closed; the backend then fails `NewTimescaleDB` once and runs with history disabled (no retry, `/api/history` route never registered) until restarted. First deploy only; not reproduced.
 - persist-01 `bid_price`/`ask_price` are written as 0.0 when the book side is empty although the columns are nullable (no reader today).
 - cache-01 `ResponseCache` has no size bound and is keyed by the raw query string, so distinct query strings each hold a response (the options chain can be MBs) for TTL + up to 10 s until the cleanup tick.
