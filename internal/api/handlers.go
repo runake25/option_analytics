@@ -25,7 +25,7 @@ func GetIndexPricesHandler(src IndexSource) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if err := sonic.ConfigDefault.NewEncoder(w).Encode(src.IndexPrices()); err != nil {
-			http.Error(w, `{"error":"Failed to encode response"}`, http.StatusInternalServerError)
+			WriteJSONError(w, http.StatusInternalServerError, "Failed to encode response")
 		}
 	}
 }
@@ -74,19 +74,19 @@ func GetOptionsHandler(optionCache OptionCacheReader) http.HandlerFunc {
 
 		options, err := optionCache.GetOptions(ctx, underlying, optionType)
 		if err != nil {
-			http.Error(w, `{"error":"live data unavailable"}`, http.StatusServiceUnavailable)
+			WriteJSONError(w, http.StatusServiceUnavailable, "live data unavailable")
 			return
 		}
 
 		if len(options) == 0 {
-			http.Error(w, `{"error":"No option data available"}`, http.StatusNotFound)
+			WriteJSONError(w, http.StatusNotFound, "No option data available")
 			return
 		}
 
 		w.Header().Set("X-Data-Source", "memory")
 		w.Header().Set("Content-Type", "application/json")
 		if err := sonic.ConfigDefault.NewEncoder(w).Encode(options); err != nil {
-			http.Error(w, `{"error":"Failed to encode response"}`, http.StatusInternalServerError)
+			WriteJSONError(w, http.StatusInternalServerError, "Failed to encode response")
 		}
 	}
 }
@@ -185,7 +185,7 @@ func GetMetricsHandler(runtimeMonitor *metrics.RuntimeMonitor, latencyTracker *m
 
 		w.Header().Set("Content-Type", "application/json")
 		if err := sonic.ConfigDefault.NewEncoder(w).Encode(response); err != nil {
-			http.Error(w, `{"error":"Failed to encode response"}`, http.StatusInternalServerError)
+			WriteJSONError(w, http.StatusInternalServerError, "Failed to encode response")
 			return
 		}
 	}

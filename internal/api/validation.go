@@ -90,7 +90,5 @@ func ValidateInstrumentName(name string) error {
 
 // WriteValidationError writes a 400 error response with validation message
 func WriteValidationError(w http.ResponseWriter, err error) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusBadRequest)
-	fmt.Fprintf(w, `{"error":"%s"}`, err.Error())
+	WriteJSONError(w, http.StatusBadRequest, err.Error())
 }
