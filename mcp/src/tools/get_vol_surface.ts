@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { atBound, buildGrid, orderedParams, RATIO_COLS } from '../../../web/src/features/vol/logic';
 import { expiryLabel, pct, signed } from '../../../web/src/lib/format';
+import { smileChart } from '../chart/charts';
 import { defineTool, expiryRef, iv, ivDiff, round, toDays, usd, volPts, warn, zDetail, zExpiryRef, zIv, zUnderlying, type Warning } from '../contract';
 
 const VolSurfaceData = z.object({
@@ -104,9 +105,11 @@ export const getVolSurface = defineTool({
           (pinned.length ? `; pinned at a bound: ${pinned.join(', ')}.` : '; no parameter at a bound.')
         : 'No Bates fit yet.',
     ];
+    const chart = smileChart(underlying, m.slices(), expiryLabel);
     return {
       ok: true,
       underlying,
+      charts: chart ? [chart] : undefined,
       summary: parts.filter(Boolean).join(' '),
       data: {
         expiries,

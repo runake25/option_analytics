@@ -1,5 +1,5 @@
-import { chartRange, legName, payoffSeries, scenarioMatrix, type PayoffSeries } from '../../web/src/features/builder/logic';
-import { encodeSharedBook } from '../../web/src/features/builder/share';
+import { bookPnlAt, chartRange, legName, payoffSeries, scenarioMatrix, type PayoffSeries } from '../../web/src/features/builder/logic';
+import { decodeSharedBook, encodeSharedBook } from '../../web/src/features/builder/share';
 import { expiryTime, isFloorQuote, MIN_QTY, type ChainRow, type Underlying } from '../../web/src/lib/options';
 import {
   analyze,
@@ -151,12 +151,40 @@ export function resolveBook(snap: Snapshot, spec: BookSpec, now: number): Book |
   };
 }
 
+/**
+ * The inverse of builderLink: a Builder URL (any origin, `?share=` payload), a `share=...` query string or the bare
+ * payload, back to its name and legs. The decoder is the site's own, so a link the site accepts is accepted here.
+ */
+export function parseBuilderLink(input: string): { name: string; legs: Leg[] } | Failure {
+  const text = input.trim();
+  let payload = text;
+  if (URL.canParse(text)) payload = new URL(text).searchParams.get('share') ?? '';
+  else if (/^\??([^=&]*&)*share=/.test(text)) payload = new URLSearchParams(text.replace(/^\?/, '')).get('share') ?? '';
+  const book = decodeSharedBook(payload);
+  if (!book) return fail('invalid_link', 'Not a Builder share link: expected https://optiondashboard.site/builder?share=... as the Builder or price_strategy gives it.');
+  return book;
+}
+
+/** A Book from legs that already exist (a decoded link): each option must still be in the live chain. */
+export function bookFromLegs(snap: Snapshot, name: string, legs: readonly Leg[], mode: PriceMode): Book | Failure {
+  const underlyings = new Set(legs.map((l) => l.instrument.slice(0, 3)));
+  if (underlyings.size > 1) return fail('mixed_underlyings', 'The link holds BTC and ETH legs; the payoff cannot mix them. Open each underlying as its own book.');
+  const underlying: Underlying = underlyings.has('ETH') ? 'ETH' : 'BTC';
+  const market = snap.markets[underlying];
+  const gone = legs.filter((l) => !isLinearInstrument(l.instrument) && !market.byName.has(l.instrument)).map((l) => l.instrument);
+  if (gone.length) return fail('unknown_instrument', `Not in the live ${underlying} chain (expired, or not listed): ${gone.join(', ')}.`, gone);
+  if (legs.every((l) => isLinearInstrument(l.instrument))) return fail('no_option_legs', 'A book needs at least one option leg: the underlying alone has no expiry to measure at.');
+  return { [resolved]: true, name: cleanName(name) || `${underlying} strategy`, mode, legs, market, deltaTargets: new Map() };
+}
+
 export interface BookReport {
   value: BookSummary;
   analysis: Analysis;
   pop: { prob: number | null; method: 'svi' | 'flat_lognormal' };
   measuredAt: string;
   payoff: PayoffSeries;
+  /** The curve the chart draws: a finer grid that also holds every strike and breakeven in range, so kinks are exact. */
+  chart: PayoffSeries;
   scenario: number[][];
 }
 
@@ -169,12 +197,18 @@ export function reportBook(book: Book, now: number, points: number): BookReport 
   const [lo, hi] = chartRange(value.spot, value.active, analysis.breakevens);
   const slice = m.byExpiry.get(first.o.expiration)?.slice();
   const skewed = slice && isDensitySlice(slice) ? analyze(value.active, value.spot, value.linear, now, (S) => belowProb(slice, S)) : null;
+  const inRange = (x: number) => x > lo && x < hi;
+  const xs = [
+    ...new Set([...Array.from({ length: 161 }, (_, i) => lo + ((hi - lo) * i) / 160), ...value.active.map((l) => l.o.strike).filter(inRange), ...analysis.breakevens.filter(inRange)]),
+  ].sort((a, b) => a - b);
+  const at = (S: number, t: number) => bookPnlAt(value.active, S, { spot: value.spot, at: t, ivShift: 0 }, value.linear);
   return {
     value,
     analysis,
     pop: skewed ? { prob: skewed.pop, method: 'svi' } : { prob: analysis.pop, method: 'flat_lognormal' },
     measuredAt: first.o.expiration,
     payoff: payoffSeries(value.active, value.linear, value.spot, now, analysis.horizon, 0, lo, hi, points - 1),
+    chart: { xs, expiry: xs.map((S) => at(S, analysis.horizon)), today: xs.map((S) => at(S, now)) },
     scenario: scenarioMatrix(value.active, value.spot, now, value.linear),
   };
 }

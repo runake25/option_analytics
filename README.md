@@ -49,6 +49,14 @@ and [Reliability](#reliability).
 | **System** `/system` | Health summary, latency percentiles per pipeline stage (including publish to your tab), throughput, reliability counters, Go runtime and calibration timing. |
 | **Guide** `/guide` | How to use each page, and how every number is computed (Black-76, SVI, Bates calibration, expected move, distribution, fees, scenarios, hedges), with live values. |
 
+## MCP server
+
+`mcp/` is a read-only, simulation-only [MCP](https://modelcontextprotocol.io) server. Connect an AI client to
+`https://optiondashboard.site/mcp` and it can read the live BTC and ETH option market, price a strategy or look at an
+existing position, and get back the numbers, a payoff or smile chart as a PNG, and a link that opens the book in the
+Builder. In Claude Code: `claude mcp add --transport http options-desk https://optiondashboard.site/mcp`. Tools,
+other clients, local use and limits are in [mcp/README.md](mcp/README.md).
+
 ## Architecture
 
 ```

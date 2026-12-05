@@ -20,6 +20,7 @@ const result = await build({
   target: 'node22',
   metafile: true,
   logLevel: 'warning',
+  loader: { '.wasm': 'binary', '.ttf': 'binary' },
   define: { __VERSION__: JSON.stringify(version) },
 });
 
