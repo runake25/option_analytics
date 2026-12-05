@@ -88,7 +88,7 @@ export function smileChart(underlying: string, slices: readonly Slice[], labelOf
     subtitle: 'dots: market mark IV by strike; lines: SVI fit. Strike as a multiple of the expiry forward.',
     xLabel: 'Strike / forward',
     xFormat: (v) => v.toFixed(2),
-    xTicks: niceTicks(0.5, 1.6, 8),
+    xTicks: niceTicks(Math.min(...series.flatMap((x) => x.xs)), Math.max(...series.flatMap((x) => x.xs)), 8),
     panels: [{ yLabel: 'Implied volatility (%)', yFormat: (v) => `${Math.round(v)}%`, series }],
     vlines: [{ kind: 'atm', x: 1, label: 'at the forward', color: COLORS.grey, dash: '7 4' }],
   });
