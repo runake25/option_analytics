@@ -52,6 +52,8 @@ func main() {
 		MaxStrikeDistance: envFloat("MAX_STRIKE_DISTANCE", 0),
 		UniverseRefresh:   envDuration("UNIVERSE_REFRESH", 10*time.Minute),
 		Shards:            envInt("FEED_SHARDS", 4),
+		// A relay can sit in the path to inject failures (see tools/chaos).
+		WSURL: os.Getenv("DERIBIT_WS_URL"),
 	}
 	// The minimum gap between batches: a batch goes out as soon as there are changes.
 	publishInterval := envDuration("PUBLISH_INTERVAL", 25*time.Millisecond)

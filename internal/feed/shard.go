@@ -37,6 +37,13 @@ const (
 // initialBackoff is the first reconnect delay of a shard; a variable so tests can shorten it.
 var initialBackoff = time.Second
 
+// streamSilence is how long a shard may go without market data before its
+// connection is treated as dead. A shard carries ~550 ticker channels that each
+// update every 100 ms, so seconds of silence mean the path is gone even if the
+// socket is open and Deribit still answers heartbeats. Only subscription
+// messages move the deadline. A variable so tests can shorten it.
+var streamSilence = 5 * time.Second
+
 // runShard keeps one connection carrying channels alive until ctx is cancelled.
 func (f *Feed) runShard(ctx context.Context, id int, channels []string) {
 	backoff := initialBackoff
@@ -110,10 +117,14 @@ func (f *Feed) stream(ctx context.Context, channels []string) error {
 		}
 	}()
 
+	lastData := time.Now()
 	for {
-		conn.SetReadDeadline(time.Now().Add(45 * time.Second))
+		conn.SetReadDeadline(lastData.Add(streamSilence))
 		_, raw, err := conn.ReadMessage()
 		if err != nil {
+			if time.Since(lastData) >= streamSilence {
+				return fmt.Errorf("no market data for %v: %w", streamSilence, err)
+			}
 			return fmt.Errorf("read: %w", err)
 		}
 		start := time.Now()
@@ -135,6 +146,7 @@ func (f *Feed) stream(ctx context.Context, channels []string) error {
 				return err
 			}
 		case m.Method == "subscription":
+			lastData = start
 			if !up {
 				up = true
 				f.shardsUp.Add(1)

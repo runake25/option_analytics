@@ -395,3 +395,39 @@ func TestUniverseChangeRestartsOnlyTheShardsItTouches(t *testing.T) {
 		t.Errorf("adding one instrument kept %d of 4 connections and opened %d new ones, want 3 kept and 1 new", kept, len(d.all())-4)
 	}
 }
+
+// A connection that stays open but stops delivering market data (heartbeats may
+// still flow) is dead: the shard must reconnect within streamSilence, not wait
+// for the socket to close.
+func TestShardReconnectsWhenMarketDataStalls(t *testing.T) {
+	oldSilence, oldBackoff := streamSilence, initialBackoff
+	streamSilence, initialBackoff = 300*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { streamSilence, initialBackoff = oldSilence, oldBackoff })
+
+	d := newFakeDeribit(t)
+	names := syntheticNames(10)
+	f, _ := startFeed(t, d, 1, names)
+	eventually(t, "subscribed", func() bool { return len(d.live()) == 1 && len(d.live()[0].subscribed()) > 0 })
+	first := d.all()[0]
+	// Heartbeats keep arriving, market data does not.
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(50 * time.Millisecond):
+				first.write(map[string]any{"jsonrpc": "2.0", "method": "heartbeat", "params": map[string]any{"type": "heartbeat"}})
+			}
+		}
+	}()
+	start := time.Now()
+	eventually(t, "a new connection after the stall", func() bool { return len(d.all()) >= 2 })
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("stall detected after %v, want about streamSilence (300ms)", took)
+	}
+	if f.Status()["reconnects"].(uint64) < 1 {
+		t.Errorf("stall not counted as a reconnect")
+	}
+}
