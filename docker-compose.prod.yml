@@ -118,7 +118,8 @@ services:
     deploy:
       resources:
         limits:
-          memory: 128M
+          # The PNG renderer (resvg wasm) puts resident memory near 220 MB.
+          memory: 384M
           cpus: "0.5"
 
   nginx:
