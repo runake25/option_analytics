@@ -47,7 +47,6 @@ services:
     environment:
       - ENV=production
       - LOG_LEVEL=WARN
-      - RISK_FREE_RATE=${RISK_FREE_RATE:-0.0}
       - TIMESCALEDB_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@timescaledb:5432/${POSTGRES_DB:-crypto_options_db}?sslmode=disable
       - CURRENCIES=${CURRENCIES:-BTC,ETH}
       - EXPIRY_MONTHS=${EXPIRY_MONTHS:-0}

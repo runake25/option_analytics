@@ -36,7 +36,6 @@ services:
       - ./go.mod:/app/go.mod
       - ./go.sum:/app/go.sum
     environment:
-      - RISK_FREE_RATE=0.0
       - TIMESCALEDB_URL=postgres://postgres:postgres@timescaledb:5432/crypto_options_db?sslmode=disable
       - CURRENCIES=BTC,ETH
       - EXPIRY_MONTHS=0
