@@ -8,11 +8,13 @@ import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { useNow } from '../../lib/useNow';
 import { legLabel } from '../../position/model';
 import type { OptionData } from '../../types';
-import { Empty, InfoTip, Panel, Pill, SkeletonRows, Stat } from '../../ui/primitives';
+import { Empty, InfoTip, Panel, SkeletonRows, Stat } from '../../ui/primitives';
 import { AddControls, QuoteTable, WatchStar } from '../chain/ContractParts';
 import { expiryDate, isCall, timeLeft } from '../chain/shared';
 import HistoryChart from './HistoryChart';
 import { SmileChart } from './SmileChart';
+
+const COIN_NAME: Record<string, string> = { BTC: 'Bitcoin', ETH: 'Ethereum' };
 
 function decode(raw: string | undefined): string {
   if (!raw) return '';
@@ -101,16 +103,18 @@ function Detail({ o }: { o: OptionData }) {
   return (
     <div className="flex h-full flex-col overflow-auto p-1.5">
       <div className="mb-1.5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-line bg-panel px-3 py-2">
-        <div className="flex min-w-0 flex-col">
+        <div className="flex min-w-0 flex-[1_1_18rem] flex-col">
           <BackLink />
-          <div className="mt-0.5 flex items-center gap-2">
-            <h1 className="num truncate text-[16px] font-semibold">{o.instrument_name}</h1>
-            <Pill tone={call ? 'call' : 'put'}>{call ? 'Call' : 'Put'}</Pill>
-            <WatchStar instrument={o.instrument_name} />
+          <div className="mt-0.5 flex items-start gap-2">
+            <h1 className="min-w-0 text-[16px] leading-snug font-semibold">
+              {COIN_NAME[o.underlying] ?? o.underlying} <span className={call ? 'text-call' : 'text-put'}>{call ? 'call' : 'put'}</span>
+              <span className="num"> · {money(o.strike)} strike · expires {expiryDate(o.expiration)}</span>
+            </h1>
+            <WatchStar instrument={o.instrument_name} className="mt-px shrink-0" />
           </div>
+          <p className="num mt-0.5 text-[11px] text-muted">{o.instrument_name}</p>
         </div>
         <div className="flex flex-wrap items-end gap-x-5 gap-y-1">
-          <Stat label="Strike" value={int(o.strike)} />
           <Stat label="Expires" value={`${expiryDate(o.expiration)} 08:00 UTC, ${timeLeft(exp - now)}`} />
           <Stat label="Forward" value={int(Math.round(o.underlying_price))} hint="The price the market implies for the underlying on the expiry date." />
         </div>
