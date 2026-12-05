@@ -10,7 +10,7 @@ import { GuideLink } from '../guide/GuideLink';
 import type { ExpiryRef } from '../../lib/reference';
 import { FIT_STATUS, fitByExpiry, refStatus } from './fitQuality';
 
-const TH0 = 'px-2 py-1 text-[11px] font-normal text-muted whitespace-nowrap';
+const TH0 = 'px-1.5 py-1 text-[11px] font-normal text-muted whitespace-nowrap';
 const TH = `${TH0} text-right`;
 const vp = (v: number | null) => (v === null ? '—' : v.toFixed(v < 10 ? 2 : 1));
 
@@ -62,7 +62,7 @@ export function FitByExpiry({
           <thead className="sticky top-0 z-[2] bg-panel">
             <tr className="border-b border-line">
               <th className={cx(PIN, TH0, 'bg-panel text-left')}>Expiry</th>
-              <th className={TH}>
+              <th className={cx(TH, 'max-sm:hidden')}>
                 <Term tip="Strikes inside the calibrated region / strikes with a model value">In fit</Term>
               </th>
               <th className={TH}>
@@ -93,7 +93,7 @@ export function FitByExpiry({
                   )}
                   aria-selected={on || undefined}
                 >
-                  <td className={cx(PIN, 'bg-inherit px-2 py-0.5 whitespace-nowrap')}>
+                  <td className={cx(PIN, 'bg-inherit px-1.5 py-0.5 whitespace-nowrap')}>
                     {clickable ? (
                       <button type="button" onClick={(e) => (e.stopPropagation(), onFocus(r.expiry))} className="num text-fg hover:underline" title="Focus this expiry in the smile">
                         {expiryLabel(r.expiry)}
@@ -103,12 +103,12 @@ export function FitByExpiry({
                     )}{' '}
                     <span className="num text-[11px] text-muted">{Number.isFinite(r.days) ? dte(r.days) : ''}</span>
                   </td>
-                  <td className="num px-2 py-0.5 text-right">
+                  <td className="num px-1.5 py-0.5 text-right max-sm:hidden">
                     {r.inFit}/{r.strikes}
                   </td>
-                  <td className="num px-2 py-0.5 text-right">{vp(r.rmseIn)}</td>
-                  <td className={cx('num px-2 py-0.5 text-right', (r.rmseAll ?? 0) > flag && 'text-warn')}>{vp(r.rmseAll)}</td>
-                  <td className="px-2 py-0.5">
+                  <td className="num px-1.5 py-0.5 text-right">{vp(r.rmseIn)}</td>
+                  <td className={cx('num px-1.5 py-0.5 text-right', (r.rmseAll ?? 0) > flag && 'text-warn')}>{vp(r.rmseAll)}</td>
+                  <td className="px-1.5 py-0.5">
                     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                       <InfoTip text={st.help} label={statusText}>
                         <Pill tone={st.tone}>{statusText}</Pill>

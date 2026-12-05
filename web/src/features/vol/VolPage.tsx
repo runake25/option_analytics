@@ -2,6 +2,8 @@ import { today } from '../desk/logic';
 import { useMemo, useState } from 'react';
 import { useModel } from '../../lib/useModel';
 import { usePrefs } from '../../store/workspace';
+import { RowMenu } from '../../ui/Menu';
+import { useWorkspace } from '../../store/workspace';
 import { Button, Pill } from '../../ui/primitives';
 import { Heatmap } from './Heatmap';
 import { FitByExpiry } from './FitByExpiry';
@@ -54,30 +56,42 @@ export default function VolPage() {
     setFocusRaw(c);
   };
 
-  const copy = async () => {
+  const copy = async (toastIt = false) => {
     try {
       await navigator.clipboard.writeText(surfaceJson(u, slices));
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
+      // The phone menu closes on pick, so it cannot show "Copied" itself.
+      if (toastIt) useWorkspace.setState({ toast: { id: Date.now(), text: 'Copied the surface as JSON', undo: false } });
     } catch {
       setCopied(false);
     }
   };
+  const downloadCsv = () => download(`${u}-surface-${today()}.csv`, surfaceCsv(slices), 'text/csv');
   const age = Math.max(0, Math.round((now - at) / 1000));
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line bg-panel px-3 py-1.5">
         <h1 className="text-[14px] font-semibold">{u} volatility</h1>
-        <span className="text-[12px] text-muted">
+        {/* On a phone the two exports fold into one menu beside the title, so the header stays short. */}
+        <RowMenu
+          label="Export the surface"
+          className="ml-auto sm:hidden coarse:h-9 coarse:w-9"
+          items={[
+            { label: 'Download surface CSV', hint: 'The fitted surface as a spreadsheet', onSelect: downloadCsv, disabled: !fitted.length },
+            { label: 'Copy surface JSON', hint: 'To paste into your own tools', onSelect: () => void copy(true), disabled: !fitted.length },
+          ]}
+        />
+        <span className="text-[12px] text-muted max-sm:basis-full">
           SVI on {fitted.length} {fitted.length === 1 ? 'expiry' : 'expiries'}, refit {age < 2 ? 'just now' : `${age}s ago`}
         </span>
         {model.fittedAt && <Pill tone="muted">Bates fitted {utcTime(model.fittedAt)}</Pill>}
-        <span className="ml-auto flex gap-1.5">
-          <Button disabled={!fitted.length} onClick={() => download(`${u}-surface-${today()}.csv`, surfaceCsv(slices), 'text/csv')}>
+        <span className="ml-auto flex gap-1.5 max-sm:hidden">
+          <Button disabled={!fitted.length} onClick={downloadCsv}>
             Download surface CSV
           </Button>
-          <Button disabled={!fitted.length} onClick={copy} aria-live="polite">
+          <Button disabled={!fitted.length} onClick={() => copy()} aria-live="polite">
             {copied ? 'Copied' : 'Copy surface JSON'}
           </Button>
         </span>

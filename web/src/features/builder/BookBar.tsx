@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { useLive, useOptionMap } from '../../data/hooks';
 import { money } from '../../lib/format';
 import { useBookStats } from '../desk/bookStats';
 import { useActiveBook, useWorkspace } from '../../store/workspace';
+import { RowMenu } from '../../ui/Menu';
 import { Button, Dialog, Pill, Popover, Segmented } from '../../ui/primitives';
 import { cx, signTone } from '../../ui/util';
 import { encodeSharedBookChecked, MAX_SHARED_LEGS } from './share';
@@ -59,6 +60,8 @@ export function BookBar() {
   const [name, setName] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  const [strategiesOpen, setStrategiesOpen] = useState(false);
+  const nav = useNavigate();
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (renaming) input.current?.select();
@@ -73,7 +76,16 @@ export function BookBar() {
     setRenaming(false);
   };
 
-  const copyLink = async () => {
+  // An empty book has nothing to share, re-price or clear, and the page already shows the strategies: those controls wait for a first leg.
+  const empty = book.legs.length === 0;
+  const priceLabel = priceMode === 'market' ? 'Bid/Ask' : 'Mark';
+  const priceTip =
+    priceMode === 'market'
+      ? 'Legs are priced at the ask when bought and the bid when sold. Change this in Settings: it also drives book P&L and CSV exports.'
+      : 'Legs are valued at the exchange mark. Change this in Settings: it also drives book P&L and CSV exports.';
+  const reprice = () => repriceEntries(byName, { ...indexPrices });
+
+  const copyLink = async (toastIt = false) => {
     const { payload, truncated } = encodeSharedBookChecked(book.name, book.legs);
     const link = `${location.origin}/builder?share=${payload}`;
     let msg: string;
@@ -84,6 +96,8 @@ export function BookBar() {
       msg = 'Copy failed';
     }
     setCopied(msg);
+    // The phone menu closes on pick, so it has no label to carry the result.
+    if (toastIt) useWorkspace.setState({ toast: { id: Date.now(), text: msg, undo: false } });
     window.setTimeout(() => setCopied(null), truncated ? 3500 : 1800);
   };
 
@@ -110,8 +124,8 @@ export function BookBar() {
           label={`Book: ${book.name}, ${book.legs.length} ${book.legs.length === 1 ? 'leg' : 'legs'}. Switch book or create one`}
           trigger={
             <>
-              <span className="text-[12px] text-muted">Book</span>
-              <span className="max-w-[16ch] truncate font-semibold">{book.name}</span>
+              <span className="text-[12px] text-muted max-sm:hidden">Book</span>
+              <span className="max-w-[16ch] truncate font-semibold max-sm:max-w-[12ch]">{book.name}</span>
               <span className="num text-[11px] text-muted">
                 {book.legs.length} {book.legs.length === 1 ? 'leg' : 'legs'}
               </span>
@@ -147,7 +161,6 @@ export function BookBar() {
                 ))}
               </ul>
               <div className="mt-1 flex flex-wrap gap-1 border-t border-line pt-1.5">
-                <Button size="sm" onClick={() => { createBook(); close(); }}>New book</Button>
                 <Button size="sm" onClick={() => { duplicateBook(book.id); close(); }}>Duplicate</Button>
                 <Button size="sm" onClick={() => { close(); startRename(); }}>Rename</Button>
                 <Button size="sm" variant="danger" onClick={() => { close(); setConfirmDelete(true); }}>Delete</Button>
@@ -161,23 +174,52 @@ export function BookBar() {
           + New book
         </Button>
       )}
-      <Pill tone="accent" title="Nothing here is sent to an exchange.">Simulated</Pill>
-      <Button size="sm" variant="ghost" disabled={!book.legs.length} onClick={copyLink} aria-live="polite" title="Copy a link that opens this book in another browser">
-        {copied ?? 'Copy link'}
-      </Button>
+      <Pill tone="accent" title="Nothing here is sent to an exchange." className="max-sm:hidden">Simulated</Pill>
+      {!empty && (
+        <Button size="sm" variant="ghost" className="max-sm:hidden" onClick={() => copyLink()} aria-live="polite" title="Copy a link that opens this book in another browser">
+          {copied ?? 'Copy link'}
+        </Button>
+      )}
       <span className="ml-auto" />
-      <Link
-        to="/settings#pricing"
-        className="inline-flex h-7 items-center rounded-[5px] border border-line px-2 text-[12px] text-muted hover:border-line-strong hover:text-fg"
-        title={priceMode === 'market' ? 'Legs are priced at the ask when bought and the bid when sold. Change this in Settings: it also drives book P&L and CSV exports.' : 'Legs are valued at the exchange mark. Change this in Settings: it also drives book P&L and CSV exports.'}
-      >
-        Priced at <span className="ml-1 font-medium text-fg">{priceMode === 'market' ? 'Bid/Ask' : 'Mark'}</span>
-      </Link>
-      <Button disabled={!book.legs.length} onClick={() => repriceEntries(byName, { ...indexPrices })}>Re-price at current quotes</Button>
-      <Button disabled={!book.legs.length} onClick={() => clearLegs()}>Clear</Button>
-      <Popover label="Strategies" trigger="Strategies" align="end" panelClassName="w-[min(640px,calc(100vw-24px))]">
-        {(close) => <StrategyPicker onDone={close} />}
-      </Popover>
+      {!empty && (
+        <>
+          <Link to="/settings#pricing" className="inline-flex h-7 items-center rounded-[5px] border border-line px-2 text-[12px] text-muted hover:border-line-strong hover:text-fg max-sm:hidden" title={priceTip}>
+            Priced at <span className="ml-1 font-medium text-fg">{priceLabel}</span>
+          </Link>
+          <Button className="max-sm:hidden" onClick={reprice} title="Set every leg's entry price to today's quote">
+            Re-price at current quotes
+          </Button>
+          <Button className="max-sm:hidden" onClick={() => clearLegs()} title="Remove every leg from this book">
+            Clear
+          </Button>
+          <span className="max-sm:hidden">
+            <Popover label="Strategies" trigger="Strategies" align="end" panelClassName="w-[min(640px,calc(100vw-24px))]">
+              {(close) => <StrategyPicker onDone={close} />}
+            </Popover>
+          </span>
+        </>
+      )}
+      {/* On a phone the actions fold into one menu so the bar stays a single row. */}
+      <RowMenu
+        label="Book actions"
+        className="sm:hidden coarse:h-9 coarse:w-9"
+        items={[
+          { label: 'Simulated', hint: 'Nothing here is sent to an exchange', onSelect: () => undefined, disabled: true },
+          { label: 'New book', hint: 'Start an empty book; this one is kept', onSelect: () => createBook() },
+          ...(empty
+            ? []
+            : [
+                { label: 'Add a strategy', hint: 'Start from a ready-made combination', onSelect: () => setStrategiesOpen(true) },
+                { label: 'Copy link', hint: 'Opens this book in another browser', onSelect: () => void copyLink(true) },
+                { label: 'Re-price at current quotes', hint: "Set every leg's entry price to today's quote", onSelect: reprice },
+                { label: `Priced at ${priceLabel}`, hint: 'Change this in Settings', onSelect: () => nav('/settings#pricing') },
+                { label: 'Clear', hint: 'Remove every leg from this book', onSelect: () => clearLegs(), danger: true },
+              ]),
+        ]}
+      />
+      <Dialog open={strategiesOpen} onClose={() => setStrategiesOpen(false)} title="Strategies" className="max-h-[90dvh] w-[min(640px,calc(100vw-16px))]">
+        <StrategyPicker onDone={() => setStrategiesOpen(false)} />
+      </Dialog>
       <Dialog open={confirmDelete} onClose={() => setConfirmDelete(false)} title={`Delete ${book.name}?`}>
         <p className="mb-3 text-[13px] text-muted">This removes the book and its {book.legs.length} {book.legs.length === 1 ? 'leg' : 'legs'} from this browser. It cannot be undone.</p>
         <div className="flex justify-end gap-2">

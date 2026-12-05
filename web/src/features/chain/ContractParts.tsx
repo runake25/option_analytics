@@ -147,22 +147,22 @@ export function AddControls({ o, big = true, footnote = true, label = 'Size' }: 
       <div className="grid grid-cols-2 gap-x-2 gap-y-1">
         <Button
           variant="buy"
-          className={cx('flex-col gap-0 leading-tight', big ? 'h-11' : 'h-9')}
+          className={cx('h-auto! flex-col gap-0 py-1 leading-tight', big ? 'min-h-11' : 'min-h-9')}
           onClick={() => make(1)}
-          title={`Add a simulated long at ${price(longPx, o.underlying)} to ${book.name}`}
-          aria-label={`Add a simulated long of ${qty} ${name} at ${price(longPx, o.underlying)} to ${book.name}`}
+          title={`Simulated buy at ${price(longPx, o.underlying)} to ${book.name}`}
+          aria-label={`Simulated buy of ${qty} ${name} at ${price(longPx, o.underlying)} to ${book.name}`}
         >
-          <span>Add long</span>
+          <span>Buy</span>
           <span className="num text-[12px] opacity-80">at {price(longPx, o.underlying)}</span>
         </Button>
         <Button
           variant="sell"
-          className={cx('flex-col gap-0 leading-tight', big ? 'h-11' : 'h-9')}
+          className={cx('h-auto! flex-col gap-0 py-1 leading-tight', big ? 'min-h-11' : 'min-h-9')}
           onClick={() => make(-1)}
-          title={`Add a simulated short at ${price(shortPx, o.underlying)} to ${book.name}`}
-          aria-label={`Add a simulated short of ${qty} ${name} at ${price(shortPx, o.underlying)} to ${book.name}`}
+          title={`Simulated sell at ${price(shortPx, o.underlying)} to ${book.name}`}
+          aria-label={`Simulated sell of ${qty} ${name} at ${price(shortPx, o.underlying)} to ${book.name}`}
         >
-          <span>Add short</span>
+          <span>Sell</span>
           <span className="num text-[12px] opacity-80">at {price(shortPx, o.underlying)}</span>
         </Button>
         <VsMark px={longPx} mark={mark} side={1} underlying={o.underlying} />
