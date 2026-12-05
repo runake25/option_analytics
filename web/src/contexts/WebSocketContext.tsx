@@ -6,7 +6,7 @@ import { API_URL, WS_URL } from '../lib/api';
 
 const MIN_RECONNECT_MS = 1_000;
 const MAX_RECONNECT_MS = 30_000;
-// The server publishes at least one batch per second while the market moves
+// The server publishes a batch every fraction of a second while the market moves
 // (index prices change constantly), so a minute of silence means a dead socket.
 const STALE_SOCKET_MS = 60_000;
 // While the socket is down, keep the table fresh over plain HTTP.

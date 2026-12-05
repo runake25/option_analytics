@@ -15,7 +15,7 @@ function ago(s: number | null): string {
 }
 
 /**
- * Feed health at a glance: where the data comes from, whether it is live, and how old marks and the order book are.
+ * Feed health at a glance: where the data comes from, whether it is live, and how old the latest update and the latest bid or ask change are.
  * Model diagnostics live on the Volatility and System pages, next to the expiries they describe.
  */
 export function StatusBar() {
@@ -34,10 +34,10 @@ export function StatusBar() {
           Deribit · {statusText(status, options.length > 0)}
         </span>
       </span>
-      <span title="Mark price and IV stream about once a second">
+      <span title="Time since the last update from the live stream reached this tab. Marks, IV, quotes and sizes arrive together.">
         Marks <span className="num text-fg">{ago(age)}</span>
       </span>
-      <span title="Bid, ask, volume and open interest refresh about every 10 seconds">
+      <span title="Time since any contract's bid or ask last changed on the live stream">
         Bid/ask <span className={cx('num', bookAge !== null && bookAge > BOOK_STALE_S ? 'text-warn' : 'text-fg')}>{ago(bookAge)}</span>
       </span>
       {gaps > 0 && (

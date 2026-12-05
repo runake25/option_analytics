@@ -63,16 +63,14 @@ const v0 = <Sb b={<mi>v</mi>} s={<mn>0</mn>} />;
 
 export function DataSection() {
   return (
-    <Section id="data" where={[['System: overall health, feed checks, data age and latency', '/system'], ['Status bar at the bottom of every page: connection and quote age'], ['Contract page: price and IV history']]} source={['internal/feed/feed.go', 'internal/state/store.go', 'internal/live/publisher.go', 'cmd/server/main.go', 'internal/api/history.go']} lead="Every number on the site starts from Deribit’s public market data. Two feeds, merged on our server and pushed to your browser once a second." aside={<LiveFeed />}>
+    <Section id="data" where={[['System: overall health, feed checks, data age and latency', '/system'], ['Status bar at the bottom of every page: connection and quote age'], ['Contract page: price and IV history']]} source={['internal/feed/feed.go', 'internal/state/store.go', 'internal/live/publisher.go', 'cmd/server/main.go', 'internal/api/history.go']} lead="Every number on the site starts from Deribit’s public market data. One live stream per option, merged on our server and pushed to your browser in small batches several times a second." aside={<LiveFeed />}>
       <Terms
         items={[
-          ['Marks and IV, ~1/s', 'A WebSocket subscription to Deribit’s markprice.options channel per currency delivers the mark price and mark implied vol of every option that changed, batched about once a second, plus the spot index.'],
-          ['Order books, every 10 s', 'A REST poll of get_book_summary_by_currency brings best bid and ask, open interest, 24h premium traded (volume_usd: contracts × trade price, not notional) and each expiry’s forward. Bids and asks can therefore lag the marks by up to about 10 seconds; the “Bid/ask age” fact and the status bar show by how much.'],
-          ['Forward between polls', 'Each expiry’s forward is refreshed from the live spot index times the basis (forward ÷ index) seen at the last poll.'],
-          ['What is tracked', 'Expiries up to about 6 months out and strikes within ±40% of spot when the instrument list is loaded; the list is refreshed every hour and expired contracts are dropped.'],
+          ['One stream per option', 'Every listed option has its own ticker channel on Deribit’s WebSocket, spread over several connections: mark price and mark implied vol, best bid and ask with the contracts quoted at each, open interest, 24h premium traded (volume_usd: contracts × trade price, not notional) and the forward the option is priced off. Deribit sends a change as it happens, about 1,800 updates a second across roughly 2,200 options. The spot index has its own channel.'],
+          ['What is tracked', 'Every option Deribit lists for BTC and ETH, all expiries and strikes, when the instrument list is loaded; the list is refreshed every 10 minutes and expired contracts are dropped.'],
           ['Derived on our server', <>Greeks and the implied vol of the bid and ask (<A to="black76">Black-76</A>, <A to="iv">IV</A>), and the <A to="bates">Bates model</A> fit every 15 seconds.</>],
           ['Derived in your browser', 'SVI smiles and the surface, expiry facts, payoff, probability of profit, scenarios and hedge ideas.'],
-          ['To your browser', 'The server publishes one batched diff per second over a WebSocket with sequence numbers; a gap triggers a full resync. If the WebSocket fails the page polls over HTTP every 5 seconds.'],
+          ['To your browser', 'The server publishes a batched diff of what changed, about every 100 milliseconds, over a WebSocket with sequence numbers; a gap triggers a full resync. If the WebSocket fails the page polls over HTTP every 5 seconds.'],
           ['History', 'A snapshot of the chain is written to TimescaleDB every minute by default. The contract page reads it at 15m, 1h, 4h, 24h and 7d ranges from raw snapshots and 1-minute, 15-minute and hourly roll-ups.'],
         ]}
       />
@@ -237,7 +235,7 @@ export function IvSection() {
       <Terms
         items={[
           ['Mark IV', 'Comes straight from Deribit’s mark stream. It is the IV everything analytical uses: Greeks, smiles, the surface, the model fit.'],
-          ['Bid IV and ask IV', 'Solved on our server by bisection on Black-76 from the quoted coin price times the forward of the same order-book snapshot, so spot ticks between polls do not move them. They are left blank when there is no quote, when the price is at or below intrinsic value, or when the option has so little vega that one price tick would move the IV by more than 2 vol points.'],
+          ['Bid IV and ask IV', 'Solved on our server by bisection on Black-76 from the quoted coin price times the forward of the same update, so spot ticks between updates do not move them. They are left blank when there is no quote, when the price is at or below intrinsic value, or when the option has so little vega that one price tick would move the IV by more than 2 vol points.'],
           ['Model IV', <>The Bates model price for the contract, converted back to IV the same way (<A to="bates">Bates</A>).</>],
         ]}
       />
@@ -955,7 +953,7 @@ export function BatesSection() {
       </Sub>
       <Limits>
         Treat the model as a smile interpolator, not a forecast. Parameters are re-fitted every 15 seconds and can jump; a parameter sitting at its bound (marked in the live box)
-        means the optimiser wanted to go further and that parameter is not well identified. One parameter set for all expiries from 7 days to about 6 months cannot match every
+        means the optimiser wanted to go further and that parameter is not well identified. One parameter set for all expiries from 7 days out cannot match every
         smile; that is the point of using it for relative value, but large residuals in one expiry can also mean the model, not the market, is wrong there. Expiries under 7
         days are not fitted.
       </Limits>

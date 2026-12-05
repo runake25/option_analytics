@@ -96,7 +96,7 @@ export function MarketsSection() {
         />
         <Terms
           items={[
-            ['Near ATM / All strikes', 'Near ATM shows the strikes within ±2σ of the forward, σ being the 1σ move implied by this expiry’s ATM IV, and at least three either side. All strikes shows every tracked strike (within about ±40% of spot).'],
+            ['Near ATM / All strikes', 'Near ATM shows the strikes within ±2σ of the forward, σ being the 1σ move implied by this expiry’s ATM IV, and at least three either side. All strikes shows every strike Deribit lists for the expiry.'],
             ['USD / Coin', 'Deribit quotes options in the coin (BTC or ETH). USD is the coin price times the expiry’s forward. Coin shows 4 decimals.'],
             ['Price / IV', <>Bid and ask cells show either premiums or the implied vol of those quotes, solved on our server from the quoted price (<A to="iv">details</A>).</>],
           ]}
