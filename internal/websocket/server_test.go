@@ -387,3 +387,23 @@ func TestWSBroadcastIsCompressedAndIdenticalForEveryClient(t *testing.T) {
 		}
 	}
 }
+
+// TestWSEmptyStoreStillSendsSnapshot covers a client that connects while the
+// store is empty (Deribit down at boot): it must get a snapshot carrying the
+// current position, so batches that follow apply without a gap or resync.
+func TestWSEmptyStoreStillSendsSnapshot(t *testing.T) {
+	srv := NewWSServer()
+	srv.SetOptionCache(&fakeOptionCache{})
+	srv.Start()
+	t.Cleanup(srv.Stop)
+
+	conn, closeConn := dialTest(t, srv)
+	defer closeConn()
+	snap, err := readMsg(t, conn, 2*time.Second)
+	if err != nil {
+		t.Fatalf("expected a snapshot from an empty store, got %v", err)
+	}
+	if !bytes.Contains(snap, []byte(`"snapshot"`)) || !bytes.Contains(snap, []byte(`"count":0`)) || !bytes.Contains(snap, []byte(`"seq":0`)) {
+		t.Fatalf("expected an empty snapshot at seq 0, got %s", snap)
+	}
+}

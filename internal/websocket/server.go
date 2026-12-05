@@ -274,7 +274,7 @@ func (s *WSServer) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 }
 
 // buildSnapshot returns the prepared snapshot for the current batch position
-// (ok is false when there is nothing to send). It runs on the hub goroutine.
+// (ok is false only when it cannot be encoded). It runs on the hub goroutine.
 //
 // The store is always at or ahead of the last broadcast batch, so the snapshot
 // reflects at least everything up to lastSeq and every batch queued after it
@@ -284,19 +284,19 @@ func (s *WSServer) buildSnapshot() (snap snapshotCache, ok bool) {
 		return s.snapCache, true
 	}
 
+	// An empty store (Deribit down at boot) still gets a snapshot: it tells the
+	// client the current position, so the batches that follow apply cleanly.
 	var options []*types.OptionState
+	var index map[string]float64
 	if s.optionCache != nil {
 		ctx, cancel := context.WithTimeout(s.ctx, 2*time.Second)
 		defer cancel()
 		var err error
-		options, err = s.optionCache.GetOptions(ctx, "", "") // Get all options
+		options, err = s.optionCache.GetOptions(ctx, "", "")
 		if err != nil {
 			log.Printf("[WSServer] Failed to get options: %v", err)
 		}
-	}
-	if len(options) == 0 {
-		log.Println("[WSServer] WARNING: No options available for snapshot - client will see empty table!")
-		return snapshotCache{}, false
+		index = s.optionCache.IndexPrices()
 	}
 
 	data, err := sonic.Marshal(map[string]interface{}{
@@ -306,7 +306,7 @@ func (s *WSServer) buildSnapshot() (snap snapshotCache, ok bool) {
 		"epoch":   s.lastEpoch,
 		"count":   len(options),
 		"options": types.ToWirePtrs(options),
-		"index":   s.optionCache.IndexPrices(),
+		"index":   index,
 	})
 	if err != nil {
 		log.Printf("[WSServer] Failed to marshal snapshot: %v", err)
