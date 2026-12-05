@@ -70,7 +70,7 @@ export function DataSection() {
           ['Order books, every 10 s', 'A REST poll of get_book_summary_by_currency brings best bid and ask, open interest, 24h premium traded (volume_usd: contracts × trade price, not notional) and each expiry’s forward. Bids and asks can therefore lag the marks by up to about 10 seconds; the “Bid/ask age” fact and the status bar show by how much.'],
           ['Forward between polls', 'Each expiry’s forward is refreshed from the live spot index times the basis (forward ÷ index) seen at the last poll.'],
           ['What is tracked', 'Expiries up to about 6 months out and strikes within ±40% of spot when the instrument list is loaded; the list is refreshed every hour and expired contracts are dropped.'],
-          ['Derived on our server', <>Greeks and the implied vol of the bid and ask (<A to="black76">Black-76</A>, <A to="iv">IV</A>), and the <A to="bates">Bates model</A> fit once a minute.</>],
+          ['Derived on our server', <>Greeks and the implied vol of the bid and ask (<A to="black76">Black-76</A>, <A to="iv">IV</A>), and the <A to="bates">Bates model</A> fit every 15 seconds.</>],
           ['Derived in your browser', 'SVI smiles and the surface, expiry facts, payoff, probability of profit, scenarios and hedge ideas.'],
           ['To your browser', 'The server publishes one batched diff per second over a WebSocket with sequence numbers; a gap triggers a full resync. If the WebSocket fails the page polls over HTTP every 5 seconds.'],
           ['History', 'A snapshot of the chain is written to TimescaleDB every minute by default. The contract page reads it at 15m, 1h, 4h, 24h and 7d ranges from raw snapshots and 1-minute, 15-minute and hourly roll-ups.'],
@@ -512,7 +512,7 @@ export function BatesSection() {
   return (
     <Section
       id="bates" where={[['Volatility: Bates model and Bates fit by expiry', '/vol'], ['System: calibration time against its budget', '/system']]} source={['internal/model/calibrate.go', 'internal/model/optimize.go', 'internal/pricing/cf.go', 'internal/pricing/slice.go', 'internal/pricing/params.go', 'internal/api/model.go']}
-      lead="One model for the whole surface. Every minute the server fits the Bates model (Heston stochastic volatility plus Merton jumps) to the live smiles of BTC and of ETH, then prices every listed option with it."
+      lead="One model for the whole surface. Every 15 seconds the server fits the Bates model (Heston stochastic volatility plus Merton jumps) to the live smiles of BTC and of ETH, then prices every listed option with it."
       aside={<LiveBates />}
     >
       <Why>
@@ -725,8 +725,8 @@ export function BatesSection() {
         <p>
           Bounded Nelder–Mead: the eight parameters are mapped linearly onto a unit cube between the bounds shown in the live box, and the simplex is clamped to the cube. Each fit
           has a 3-second budget per underlying, with up to 5 restarts at a halved step, stopping when a restart improves the loss by less than 0.1%. The fit warm-starts from the
-          previous minute’s parameters; the very first one starts from a typical crypto surface scaled to the vega-weighted average market variance. BTC is fitted, then ETH,
-          every minute (the first run 5 seconds after the server starts); the page polls the result every 60 seconds.
+          previous fit’s parameters; the very first one starts from a typical crypto surface scaled to the vega-weighted average market variance. BTC is fitted, then ETH,
+          every 15 seconds (the first run 5 seconds after the server starts); the page polls the result every 15 seconds.
         </p>
         <Formula label="RMSE">
           <mtext>RMSE</mtext>
@@ -954,7 +954,7 @@ export function BatesSection() {
         />
       </Sub>
       <Limits>
-        Treat the model as a smile interpolator, not a forecast. Parameters are re-fitted every minute and can jump; a parameter sitting at its bound (marked in the live box)
+        Treat the model as a smile interpolator, not a forecast. Parameters are re-fitted every 15 seconds and can jump; a parameter sitting at its bound (marked in the live box)
         means the optimiser wanted to go further and that parameter is not well identified. One parameter set for all expiries from 7 days to about 6 months cannot match every
         smile; that is the point of using it for relative value, but large residuals in one expiry can also mean the model, not the market, is wrong there. Expiries under 7
         days are not fitted.

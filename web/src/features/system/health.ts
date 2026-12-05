@@ -105,7 +105,7 @@ export const FRESHNESS_P95_US = { watch: 1_000_000, degraded: 3_000_000 };
 export const GC_CPU_SHARE = { watch: 0.05, degraded: 0.15 };
 export const GOROUTINES = { watch: 200, degraded: 1000 };
 
-/** The server refits Bates once a minute; ten missed fits is Watch. A fit that cannot be read at all is Degraded (rich/cheap flags go blank). */
+/** The server refits Bates every 15 s; a fit over 10 minutes old (about 40 missed refits) is Watch. A fit that cannot be read at all is Degraded (rich/cheap flags go blank). */
 export const FIT_STALE_MS = 10 * 60_000;
 
 // ---------------------------------------------------------------- types
@@ -206,7 +206,7 @@ const ABOUT = {
   handling: 'Time to process one stream message, 99th percentile, against the 1 s publish tick: Healthy below 5% of it, Watch below 25%, Degraded from there.',
   freshness: 'Deribit’s timestamp to our store, 95th percentile (includes clock skew). Healthy below 1 s, Watch below 3 s, Degraded from 3 s.',
   runtime: 'Go service health: share of CPU spent on garbage collection since start (Watch from 5%, Degraded from 15%) and goroutine count (Watch above 200, Degraded above 1,000, a likely leak).',
-  fits: 'The Bates model the server refits once a minute; rich and cheap flags across the site come from it. Watch if a fit is older than 10 minutes, Degraded if it cannot be read. Details on the Volatility page.',
+  fits: 'The Bates model the server refits every 15 s; rich and cheap flags across the site come from it. Watch if a fit is older than 10 minutes, Degraded if it cannot be read. Details on the Volatility page.',
 };
 
 function metricsCheck(i: HealthInput, readingAgeS: number | null): Check {

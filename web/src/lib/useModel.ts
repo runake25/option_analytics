@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { API_URL } from './api';
 import type { ModelData, ModelUnderlying } from './modelTypes';
 
-const REFRESH_MS = 60_000;
+const REFRESH_MS = 15_000;
 
 export type { ModelData, ModelInstrument, ModelUnderlying } from './modelTypes';
 export { FIT_NOISE_FLOOR_VOL_PTS, fitNoiseVolPts } from './modelTypes';
@@ -117,7 +117,7 @@ function subscriberFor(u: string) {
 const noopSubscribe = () => () => undefined;
 
 /**
- * Calibrated (Bates) model output for one underlying. One module-level cache and one 60 s poll per
+ * Calibrated (Bates) model output for one underlying. One module-level cache and one 15 s poll per
  * underlying, shared by every consumer. Errors and 503 (no fit yet) leave `data` null or at the last
  * good value; this hook never throws. Pass null to skip.
  */
