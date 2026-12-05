@@ -67,19 +67,3 @@ func WriteJSONResponse(w http.ResponseWriter, statusCode int, data interface{}) 
 	w.Write(buf.Bytes())
 	return nil
 }
-
-// TruncationMetadata adds headers and response fields for truncated results
-type TruncationMetadata struct {
-	Truncated bool `json:"truncated,omitempty"`
-	MaxRows   int  `json:"max_rows,omitempty"`
-}
-
-// AddTruncationHeaders adds headers if results were truncated
-func AddTruncationHeaders(w http.ResponseWriter, dataLen, maxRows int) bool {
-	if dataLen >= maxRows {
-		w.Header().Set("X-Result-Truncated", "true")
-		w.Header().Set("X-Max-Rows", string(rune(maxRows)))
-		return true
-	}
-	return false
-}

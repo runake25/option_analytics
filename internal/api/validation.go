@@ -3,17 +3,8 @@ package api
 import (
 	"fmt"
 	"net/http"
-	"strconv"
 	"time"
 )
-
-// ValidateUnderlying checks if underlying is BTC or ETH
-func ValidateUnderlying(underlying string) error {
-	if underlying != "BTC" && underlying != "ETH" {
-		return fmt.Errorf("invalid underlying: must be BTC or ETH, got %s", underlying)
-	}
-	return nil
-}
 
 // ValidateTimeRange validates start and end times
 func ValidateTimeRange(startTime, endTime string) (time.Time, time.Time, error) {
@@ -41,36 +32,6 @@ func ValidateTimeRange(startTime, endTime string) (time.Time, time.Time, error) 
 	}
 
 	return start, end, nil
-}
-
-// ValidateStrikeRange validates strike price range
-func ValidateStrikeRange(minStr, maxStr string) (float64, float64, error) {
-	if minStr == "" && maxStr == "" {
-		return 0, 0, nil // Optional parameters
-	}
-
-	var min, max float64
-	var err error
-
-	if minStr != "" {
-		min, err = strconv.ParseFloat(minStr, 64)
-		if err != nil || min < 0 {
-			return 0, 0, fmt.Errorf("invalid strike_min: must be positive number")
-		}
-	}
-
-	if maxStr != "" {
-		max, err = strconv.ParseFloat(maxStr, 64)
-		if err != nil || max < 0 {
-			return 0, 0, fmt.Errorf("invalid strike_max: must be positive number")
-		}
-	}
-
-	if min > 0 && max > 0 && min >= max {
-		return 0, 0, fmt.Errorf("strike_min must be less than strike_max")
-	}
-
-	return min, max, nil
 }
 
 // ValidateInstrumentName checks if instrument name format is valid
