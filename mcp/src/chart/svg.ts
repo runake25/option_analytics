@@ -151,7 +151,7 @@ export function renderChart(spec: ChartSpec): { svg: string; model: ChartModel }
     let [y0, y1] = extent(data.flatMap((s) => s.ys).concat(panel.zeroLine ? [0] : []));
     const pad = (y1 - y0 || Math.abs(y0) || 1) * 0.08;
     [y0, y1] = [y0 - pad, y1 + pad];
-    const yTicks = niceTicks(y0, y1, Math.max(3, Math.round(panelH / 55)));
+    const yTicks = niceTicks(y0, y1, Math.max(4, Math.round(panelH / 42)));
     y0 = Math.min(y0, yTicks[0] ?? y0);
     y1 = Math.max(y1, yTicks[yTicks.length - 1] ?? y1);
     const yAt = (y: number): number => bottom - ((y - y0) / (y1 - y0)) * panelH;
