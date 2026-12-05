@@ -1,6 +1,6 @@
 package database
 
-// In-process PostgreSQL wire-protocol fake for the audit tests. It accepts the persistence
+// In-process PostgreSQL wire-protocol fake for tests. It accepts the persistence
 // worker's transaction (BEGIN, CREATE TEMP TABLE, binary COPY, INSERT .. ON CONFLICT, COMMIT)
 // and records the rows that were COPY'd. Connect with default_query_exec_mode=simple_protocol.
 

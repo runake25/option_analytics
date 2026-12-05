@@ -1,8 +1,5 @@
 package database
 
-// Audit tests for the database seam. Each test is named after its finding in
-// .audit/findings-api.md and asserts the correct behaviour, so it fails until the bug is fixed.
-
 import (
 	"context"
 	"testing"
@@ -24,9 +21,9 @@ func threeOptions() staticOptions {
 	return staticOptions{mk("BTC-31DEC26-100000-C"), mk("BTC-31DEC26-100000-P"), mk("BTC-31DEC26-110000-C")}
 }
 
-// db-01: snapshots_written is bumped before the insert (so a failed snapshot counts) and again
+// snapshots_written is bumped before the insert (so a failed snapshot counts) and again
 // by len(options) after it (so a good snapshot of 3 options reports 4).
-func TestAudit_db01_FailedSnapshotIsNotCountedAsWritten(t *testing.T) {
+func TestFailedSnapshotIsNotCountedAsWritten(t *testing.T) {
 	_, db := newFakePG(t, "create temp table") // the insert transaction fails
 	w := NewPersistenceWorker(threeOptions(), db, time.Minute)
 	if err := w.persistSnapshot(); err == nil {
@@ -37,7 +34,7 @@ func TestAudit_db01_FailedSnapshotIsNotCountedAsWritten(t *testing.T) {
 	}
 }
 
-func TestAudit_db01_SuccessfulSnapshotCountsOnce(t *testing.T) {
+func TestSuccessfulSnapshotCountsOnce(t *testing.T) {
 	f, db := newFakePG(t, "")
 	w := NewPersistenceWorker(threeOptions(), db, time.Minute)
 	if err := w.persistSnapshot(); err != nil {
@@ -51,9 +48,9 @@ func TestAudit_db01_SuccessfulSnapshotCountsOnce(t *testing.T) {
 	}
 }
 
-// db-02: a non-positive interval is accepted by the constructor and then panics inside the
+// a non-positive interval is accepted by the constructor and then panics inside the
 // worker goroutine (time.NewTicker), which would take the whole server down.
-func TestAudit_db02_NonPositiveIntervalDoesNotPanicTheWorker(t *testing.T) {
+func TestNonPositiveIntervalDoesNotPanicTheWorker(t *testing.T) {
 	_, db := newFakePG(t, "")
 	w := NewPersistenceWorker(threeOptions(), db, 0)
 	panicked := make(chan any, 1)
@@ -68,10 +65,10 @@ func TestAudit_db02_NonPositiveIntervalDoesNotPanicTheWorker(t *testing.T) {
 	}
 }
 
-// db-03: a priced option whose forward is still unknown (UnderlyingPrice 0) is written as a real
+// a priced option whose forward is still unknown (UnderlyingPrice 0) is written as a real
 // tick. History averages mark_price * underlying_price per bucket, so that row contributes 0 USD
 // and drags the bucket's mark price down. A zero forward is not a market observation.
-func TestAudit_db03_TickWithoutForwardIsNotPersisted(t *testing.T) {
+func TestTickWithoutForwardIsNotPersisted(t *testing.T) {
 	f, db := newFakePG(t, "")
 	good := &types.OptionState{InstrumentName: "BTC-31DEC26-100000-C", MarkPrice: 0.05, UnderlyingPrice: 100000, MarkIV: 55}
 	noFwd := &types.OptionState{InstrumentName: "BTC-31DEC26-100000-P", MarkPrice: 0.05, UnderlyingPrice: 0, MarkIV: 55}

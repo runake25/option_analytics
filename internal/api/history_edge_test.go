@@ -19,7 +19,7 @@ import (
 	"crypto-options-analytics/internal/types"
 )
 
-const auditWindow = "?start_time=2026-12-01T00:00:00Z&end_time=2026-12-01T12:00:00Z&timeframe=1h"
+const historyWindow = "?start_time=2026-12-01T00:00:00Z&end_time=2026-12-01T12:00:00Z&timeframe=1h"
 
 func historyRouter(pool *pgxpool.Pool) *mux.Router {
 	r := mux.NewRouter()
@@ -48,7 +48,7 @@ func TestValidationErrorBodyIsValidJSON(t *testing.T) {
 // a well-sized but unparseable instrument name is only rejected after the DB query ran.
 func TestHistoryRejectsInvalidInstrumentBeforeQueryingDB(t *testing.T) {
 	f, pool := newFakePG(t, func(string) fakePGResult { return fakePGResult{cols: historyColumns()} })
-	rec := getHistory(pool, "NOT-AN-INSTRUMENT", auditWindow)
+	rec := getHistory(pool, "NOT-AN-INSTRUMENT", historyWindow)
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400", rec.Code)
 	}
@@ -61,7 +61,7 @@ func TestHistoryRejectsInvalidInstrumentBeforeQueryingDB(t *testing.T) {
 func TestHistoryDatabaseErrorIsJSONAndDoesNotLeak(t *testing.T) {
 	const internal = `relation "option_ticks" does not exist`
 	_, pool := newFakePG(t, func(string) fakePGResult { return fakePGResult{error: internal} })
-	rec := getHistory(pool, "BTC-25OCT25-100000-C", auditWindow)
+	rec := getHistory(pool, "BTC-25OCT25-100000-C", historyWindow)
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", rec.Code)
 	}
@@ -88,7 +88,7 @@ func TestHistoryTheoreticalPriceUses365DayYear(t *testing.T) {
 		return fakePGResult{cols: historyColumns(), rows: [][][]byte{historyRow("2026-12-01 08:00:00+00",
 			s("5000"), s("100000"), s("50"), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)}}
 	})
-	rec := getHistory(pool, "BTC-31DEC26-100000-C", auditWindow)
+	rec := getHistory(pool, "BTC-31DEC26-100000-C", historyWindow)
 	if rec.Code != 200 {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}
@@ -121,7 +121,7 @@ func TestHistoryNaNFromDatabaseDoesNotFailTheWholeResponse(t *testing.T) {
 			historyRow("2026-12-01 08:01:00+00", s("5001"), s("100001"), s("50"), s("0.5"), nil, nil, nil, nil, nil, nil, nil, nil, nil),
 		}}
 	})
-	rec := getHistory(pool, "BTC-31DEC26-100000-C", auditWindow)
+	rec := getHistory(pool, "BTC-31DEC26-100000-C", historyWindow)
 	if rec.Code != 200 {
 		t.Fatalf("status = %d (%s), want 200 with the NaN field dropped", rec.Code, rec.Body.String())
 	}
@@ -136,7 +136,7 @@ func TestHistoryKeepsLegitimateZeroValues(t *testing.T) {
 		return fakePGResult{cols: historyColumns(), rows: [][][]byte{historyRow("2026-12-01 08:00:00+00",
 			s("5000"), s("100000"), s("50"), nil, nil, nil, nil, s("0"), nil, s("0"), nil, nil, nil)}}
 	})
-	rec := getHistory(pool, "BTC-31DEC26-100000-C", auditWindow)
+	rec := getHistory(pool, "BTC-31DEC26-100000-C", historyWindow)
 	var body struct {
 		Data []map[string]any `json:"data"`
 	}

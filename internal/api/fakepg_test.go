@@ -1,6 +1,6 @@
 package api
 
-// A tiny in-process PostgreSQL wire-protocol server for the audit tests. It answers every
+// A tiny in-process PostgreSQL wire-protocol server for tests. It answers every
 // simple-protocol query with canned rows (or an error) so the history handler can be
 // exercised end to end without a database. Connect with default_query_exec_mode=simple_protocol.
 
