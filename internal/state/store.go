@@ -64,6 +64,9 @@ type entry struct {
 	// messages both carry quotes and can arrive out of order across connections;
 	// the newest exchange time wins, never the latest arrival.
 	quoteTS int64
+	// priced is set once Deribit has sent a mark. A mark of 0 is a real price:
+	// Deribit marks deep out-of-the-money options at 0 near expiry.
+	priced bool
 }
 
 // Store is safe for concurrent use.
@@ -147,6 +150,7 @@ func (s *Store) ApplyBookSummary(rows []deribit.BookSummary) {
 		}
 		if r.MarkPrice > 0 {
 			o.MarkPrice, o.MarkIV = r.MarkPrice, r.MarkIV
+			e.priced = true
 		}
 		if r.CreationTimestamp > 0 {
 			o.Timestamp = time.UnixMilli(r.CreationTimestamp).UTC()
@@ -182,9 +186,10 @@ func (s *Store) ApplyTicker(t *Ticker) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok := s.entries[t.InstrumentName]
-	if !ok || t.MarkPrice <= 0 {
+	if !ok || t.MarkPrice < 0 {
 		return
 	}
+	e.priced = true
 	o := &e.opt
 	o.MarkPrice, o.MarkIV = t.MarkPrice, t.MarkIV
 	if t.Timestamp >= e.quoteTS {
@@ -262,7 +267,7 @@ func (s *Store) Drain() Changes {
 	defer s.mu.Unlock()
 	c := Changes{Index: s.indexLocked(), IndexChanged: s.indexChanged}
 	for n := range s.dirty {
-		if e, ok := s.entries[n]; ok && e.opt.MarkPrice > 0 {
+		if e, ok := s.entries[n]; ok && e.priced {
 			c.Options = append(c.Options, e.opt)
 		}
 	}
@@ -282,7 +287,7 @@ func (s *Store) GetOptions(_ context.Context, underlying, optionType string) ([]
 	out := make([]*types.OptionState, 0, len(s.entries))
 	for _, e := range s.entries {
 		o := e.opt
-		if o.MarkPrice <= 0 ||
+		if !e.priced ||
 			(underlying != "" && !strings.EqualFold(o.Underlying, underlying)) ||
 			(optionType != "" && !strings.EqualFold(o.OptionType, optionType)) {
 			continue
@@ -306,7 +311,7 @@ func (s *Store) Stats() (tracked, priced int, lastData time.Time) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, e := range s.entries {
-		if e.opt.MarkPrice > 0 {
+		if e.priced {
 			priced++
 		}
 	}
