@@ -7,8 +7,8 @@ import { Button, InfoTip } from '../../ui/primitives';
 import { cx, signTone } from '../../ui/util';
 import { coin, compactQty, money, price } from '../../lib/format';
 import { MIN_QTY, askUsd, bidUsd, shownIv, spreadPct } from '../../lib/options';
-import { entryPriceFor, legPnlSinceEntry, priceLegs } from '../../position/model';
-import { legLabel, normalizeQty, useActiveBook, useWorkspace } from '../../store/workspace';
+import { entryPriceFor, legLabel, legPnlSinceEntry, priceLegs } from '../../position/model';
+import { normalizeQty, useActiveBook, useWorkspace } from '../../store/workspace';
 import type { OptionData } from '../../types';
 import { ivText } from './shared';
 

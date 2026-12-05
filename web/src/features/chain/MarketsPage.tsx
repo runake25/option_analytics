@@ -21,7 +21,7 @@ import { chainMinWidth, COLUMN_DEFS } from './columns';
 import { deltaText, int, price } from '../../lib/format';
 import { ExpiryStrip } from './ExpiryStrip';
 import { expectedMove } from './expiryStats';
-import { expiryDate, expiryShort, ivText, NEAR_SIGMAS, nearTheMoney, strikesWithin } from './shared';
+import { expiryDate, expiryShort, ivText, NEAR_DEFAULT, NEAR_SIGMAS, nearTheMoney, strikesWithin } from './shared';
 import { Cart } from './Cart';
 import { useChainKeys } from './useChainKeys';
 
@@ -126,8 +126,6 @@ function useStoredFlag(key: string, fallback: boolean): [boolean, (v: boolean) =
   return [stored ?? fallback, set];
 }
 
-/** Strikes either side of the forward that "Near ATM" shows when the expiry has no ATM IV to size the window by. */
-const NEAR_DEFAULT = 10;
 const MS_PER_YEAR = 365 * 86_400_000;
 
 /** Columns given up first when the ladder is too narrow to show them all; delta, the one a trader reads, goes last. */

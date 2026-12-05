@@ -2,8 +2,7 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import type { OptionData } from '../types';
 import { MIN_QTY, type Underlying, type Unit } from '../lib/options';
-import { expiryLabel, int } from '../lib/format';
-import { combineLegs, entryPriceFor, isLinearInstrument, normalizeLegQty, normalizeQty, sanitizeLegs, stampEntries, type Leg, type PriceMode, type Side } from '../position/model';
+import { combineLegs, entryPriceFor, isLinearInstrument, legLabel, normalizeLegQty, normalizeQty, sanitizeLegs, stampEntries, type Leg, type PriceMode, type Side } from '../position/model';
 
 /**
  * The user's workspace ("profile"): books of simulated positions, a watchlist and display
@@ -154,14 +153,6 @@ export const underlyingOf = (instrument: string) => instrument.split('-')[0];
 
 // Implemented in position/model (shared with the sanitisers); re-exported for the UI.
 export { normalizeQty };
-
-/** "70,000 Call 27 Nov" from an instrument name like BTC-27NOV26-70000-C; "BTC underlying / perp" for BTC-PERPETUAL. */
-export function legLabel(instrument: string): string {
-  if (isLinearInstrument(instrument)) return `${underlyingOf(instrument)} underlying / perp`;
-  const [, exp, strike, cp] = instrument.split('-');
-  if (!exp || !strike) return instrument;
-  return `${int(Number(strike))} ${cp === 'C' ? 'Call' : 'Put'} ${expiryLabel(exp)}`;
-}
 
 /** Validates stored prefs; anything missing or invalid falls back to `base` (defaults, or the current prefs on import). */
 function sanitizePrefs(raw: unknown, base: Prefs = DEFAULT_PREFS): Prefs {

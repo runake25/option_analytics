@@ -117,6 +117,34 @@ services:
         limits:
           memory: 64M
 
+  # The MCP server (mcp/). Opt-in: only `--profile mcp` builds and starts it, so a plain `up` leaves it off.
+  mcp:
+    profiles: ["mcp"]
+    build:
+      context: .
+      dockerfile: mcp/Dockerfile
+    restart: unless-stopped
+    command: ["--http"]
+    environment:
+      - OD_API_URL=http://backend:8080
+      - OD_SITE_URL=https://optiondashboard.site
+      - PORT=8090
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8090/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.5"
+
   nginx:
     image: nginx:alpine
     restart: unless-stopped

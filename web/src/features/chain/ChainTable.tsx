@@ -1,7 +1,8 @@
 import { memo, useEffect, useRef, type ReactNode } from 'react';
 import { int } from '../../lib/format';
 import { shownIv, type ChainRow } from '../../lib/options';
-import { legLabel, normalizeQty, useWorkspace, type ChainColumn } from '../../store/workspace';
+import { legLabel } from '../../position/model';
+import { normalizeQty, useWorkspace, type ChainColumn } from '../../store/workspace';
 import type { OptionData } from '../../types';
 import { cx, heat, unit as unitOf } from '../../ui/util';
 import { COLUMN_DEFS, columnText, halfOrder, templateFor, usePulse, type CellKey } from './columns';

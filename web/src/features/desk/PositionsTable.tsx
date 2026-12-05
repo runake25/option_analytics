@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { money, price, signed } from '../../lib/format';
-import { legLabel, useWorkspace, type Book } from '../../store/workspace';
+import { legLabel } from '../../position/model';
+import { useWorkspace, type Book } from '../../store/workspace';
 import { Button, Empty, Panel } from '../../ui/primitives';
 import { cx, signTone } from '../../ui/util';
 import { useElementWidth } from '../builder/useElementWidth';

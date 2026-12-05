@@ -1,6 +1,7 @@
 import type { OptionData } from '../types';
 import { black76, intrinsic, normCdf } from '../lib/black76';
-import { askUsd, bidUsd, expiryTime, MIN_QTY } from '../lib/options';
+import { expiryLabel, int } from '../lib/format';
+import { askUsd, bidUsd, expiryTime, MIN_QTY, type Underlying } from '../lib/options';
 
 export type Side = 1 | -1; // 1 = buy (long), -1 = sell (short)
 export type PriceMode = 'market' | 'mark';
@@ -58,6 +59,14 @@ export interface PricedLinear extends Leg {
   fee: number;
 }
 
+/** "70,000 Call 27 Nov" from an instrument name like BTC-27NOV26-70000-C; "BTC underlying / perp" for BTC-PERPETUAL. */
+export function legLabel(instrument: string): string {
+  if (isLinearInstrument(instrument)) return `${instrument.split('-')[0]} underlying / perp`;
+  const [, exp, strike, cp] = instrument.split('-');
+  if (!exp || !strike) return instrument;
+  return `${int(Number(strike))} ${cp === 'C' ? 'Call' : 'Put'} ${expiryLabel(exp)}`;
+}
+
 /** A linear position in valuation form: signed coins, entry basis and fee. */
 export interface Linear {
   qty: number;
@@ -66,7 +75,7 @@ export interface Linear {
 }
 
 /** Prices the book's underlying legs at the index; legs without an index price are left out. */
-export function priceLinear(legs: Leg[], index: Partial<Record<string, number>>): PricedLinear[] {
+export function priceLinear(legs: readonly Leg[], index: Partial<Record<string, number>>): PricedLinear[] {
   const out: PricedLinear[] = [];
   for (const leg of legs) {
     if (!isLinearInstrument(leg.instrument)) continue;
@@ -144,7 +153,7 @@ export function combineLegs(cur: Leg | undefined, add: Leg): Leg | null {
 }
 
 /** Stamps entry price and time on legs that lack them (e.g. a freshly solved strategy). */
-export function stampEntries(legs: Leg[], byName: Map<string, OptionData>, mode: PriceMode, now = Date.now()): Leg[] {
+export function stampEntries(legs: readonly Leg[], byName: ReadonlyMap<string, OptionData>, mode: PriceMode, now = Date.now()): Leg[] {
   return legs.map((l) => {
     if (l.entryPrice !== undefined) return l;
     const o = byName.get(l.instrument);
@@ -158,7 +167,7 @@ const YEAR_MS = 365 * 86_400_000;
  * Buy at the ask and sell at the bid when the book has one; otherwise use the mark.
  * `price` is the live cost to open; `basis` (entry price when recorded) is what P&L is measured from.
  */
-export function priceLegs(legs: Leg[], byName: Map<string, OptionData>, mode: PriceMode): PricedLeg[] {
+export function priceLegs(legs: readonly Leg[], byName: ReadonlyMap<string, OptionData>, mode: PriceMode): PricedLeg[] {
   const out: PricedLeg[] = [];
   for (const leg of legs) {
     const o = byName.get(leg.instrument);
@@ -268,15 +277,28 @@ export interface Analysis {
   pop: number | null;
 }
 
-/** Scans the expiry payoff on a wide grid to find extremes, breakevens and POP. Linear legs (the underlying) are included. */
-export function analyze(legs: PricedLeg[], spot: number, linear: readonly Linear[] = []): Analysis | null {
+/** The expiry-payoff scan behind max P/L, breakevens and POP: log-spaced from lo x spot to hi x spot. */
+export const PAYOFF_SCAN = { lo: 0.02, hi: 4, steps: 1200 } as const;
+
+/**
+ * Scans the expiry payoff on a wide grid to find extremes, breakevens and POP. Linear legs (the underlying) are included.
+ * `below` is P(S_T < S) at the horizon. Without it, POP reads a lognormal at the IV of the shortest-dated leg nearest
+ * the money, which is what the Builder shows.
+ */
+export function analyze(
+  legs: PricedLeg[],
+  spot: number,
+  linear: readonly Linear[] = [],
+  now = Date.now(),
+  below?: (S: number) => number,
+): Analysis | null {
   if (!legs.length || spot <= 0) return null;
   const horizon = Math.min(...legs.map((l) => expiryTime(l.o.expiration)));
   const v: Valuation = { spot, at: horizon };
 
-  const lo = spot * 0.02;
-  const hi = spot * 4;
-  const N = 1200;
+  const lo = spot * PAYOFF_SCAN.lo;
+  const hi = spot * PAYOFF_SCAN.hi;
+  const N = PAYOFF_SCAN.steps;
   const xs: number[] = [];
   const ys: number[] = [];
   for (let i = 0; i <= N; i++) {
@@ -299,26 +321,98 @@ export function analyze(legs: PricedLeg[], spot: number, linear: readonly Linear
     }
   }
 
-  // Lognormal terminal distribution from the shortest-dated leg nearest the money.
-  const front = legs
-    .filter((l) => expiryTime(l.o.expiration) === horizon)
-    .sort((a, b) => Math.abs(a.o.strike - a.o.underlying_price) - Math.abs(b.o.strike - b.o.underlying_price))[0];
-  let pop: number | null = null;
-  const T = (horizon - Date.now()) / YEAR_MS;
-  if (front && T > 0 && front.o.mark_iv > 0) {
-    const sigma = front.o.mark_iv / 100;
-    const F = front.o.underlying_price;
-    const z = (S: number) => (Math.log(S / F) + (sigma * sigma * T) / 2) / (sigma * Math.sqrt(T));
-    let p = ys[0] > 0 ? normCdf(z(xs[0])) : 0;
-    for (let i = 1; i < xs.length; i++) {
-      if ((ys[i - 1] + ys[i]) / 2 > 0) p += normCdf(z(xs[i])) - normCdf(z(xs[i - 1]));
+  let cdf = below;
+  if (!cdf) {
+    // Lognormal terminal distribution from the shortest-dated leg nearest the money.
+    const front = legs
+      .filter((l) => expiryTime(l.o.expiration) === horizon)
+      .sort((a, b) => Math.abs(a.o.strike - a.o.underlying_price) - Math.abs(b.o.strike - b.o.underlying_price))[0];
+    const T = (horizon - now) / YEAR_MS;
+    if (front && T > 0 && front.o.mark_iv > 0) {
+      const sigma = front.o.mark_iv / 100;
+      const F = front.o.underlying_price;
+      const z = (S: number) => (Math.log(S / F) + (sigma * sigma * T) / 2) / (sigma * Math.sqrt(T));
+      cdf = (S: number) => normCdf(z(S));
     }
-    if (ys[N] > 0) p += 1 - normCdf(z(xs[N]));
+  }
+  let pop: number | null = null;
+  if (cdf) {
+    let p = ys[0] > 0 ? cdf(xs[0]) : 0;
+    for (let i = 1; i < xs.length; i++) {
+      if ((ys[i - 1] + ys[i]) / 2 > 0) p += cdf(xs[i]) - cdf(xs[i - 1]);
+    }
+    if (ys[N] > 0) p += 1 - cdf(xs[N]);
     pop = Math.min(1, Math.max(0, p));
   }
 
   const multiExpiry = legs.some((l) => expiryTime(l.o.expiration) !== horizon);
   return { horizon, maxProfit, maxLoss, breakevens, multiExpiry, pop };
+}
+
+export interface BookSummary {
+  priced: PricedLeg[];
+  /** Legs on the book's main underlying (the payoff can't mix BTC and ETH). */
+  active: PricedLeg[];
+  /** Underlying / perpetual legs on the main underlying, priced at the index. */
+  perps: PricedLinear[];
+  /** The same in valuation form, for payoff, scenarios and greeks. */
+  linear: Linear[];
+  underlying: Underlying;
+  spot: number;
+  /**
+   * False until the first quotes have arrived (page load, or a reload while the feed reconnects). Until then no leg can
+   * be priced, which says nothing about the legs: show "pricing", never a P&L of zero or "expired".
+   */
+  ready: boolean;
+  /** Option legs not in the live set once quotes are in: `expired` of them are past expiry, the rest out of coverage. */
+  missing: number;
+  expired: number;
+  netCost: number;
+  fees: number;
+  pnl: number;
+  greeks: Greeks;
+}
+
+export function valueBook(
+  legs: readonly Leg[],
+  byName: ReadonlyMap<string, OptionData>,
+  index: Partial<Record<string, number>>,
+  mode: PriceMode,
+  fallback: Underlying,
+  now = Date.now(),
+): BookSummary {
+  const ready = byName.size > 0;
+  const priced = priceLegs(legs, byName, mode);
+  const allPerps = priceLinear(legs, index);
+  const underlying = ((priced[0]?.o.underlying ?? allPerps[0]?.underlying) as Underlying | undefined) ?? fallback;
+  const active = priced.filter((l) => l.o.underlying === underlying);
+  const perps = allPerps.filter((l) => l.underlying === underlying);
+  const linear = perps.map(toLinear);
+  const spot = index[underlying] || active[0]?.o.underlying_price || 0;
+  const optionLegs = legs.filter((l) => !isLinearInstrument(l.instrument));
+  const unpriced = ready ? optionLegs.filter((l) => !byName.has(l.instrument)) : [];
+  return {
+    ready,
+    priced,
+    active,
+    perps,
+    linear,
+    underlying,
+    spot,
+    // Only option legs can drop out of the tracked chain; an underlying leg waits for the index.
+    missing: unpriced.length,
+    expired: unpriced.filter((l) => isPastExpiry(l.instrument, now)).length,
+    netCost: netEntryCost(active),
+    fees: totalFees(active) + perps.reduce((s, l) => s + l.fee, 0),
+    pnl: active.reduce((s, l) => s + legPnlSinceEntry(l), 0) + perps.reduce((s, l) => s + linearPnlSinceEntry(l), 0),
+    greeks: netGreeks(active, spot, linear),
+  };
+}
+
+/** True when a Deribit option name ("BTC-27MAR26-60000-C") is past its 08:00 UTC expiry. */
+export function isPastExpiry(instrument: string, now = Date.now()): boolean {
+  const t = expiryTime(instrument.split('-')[1] ?? '');
+  return t > 0 && t <= now;
 }
 
 /** Largest size (contracts) and entry price (USD per contract) a stored or shared leg may carry. */

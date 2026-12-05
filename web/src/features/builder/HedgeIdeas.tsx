@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import type { Recommendation } from '../../hedge/types';
 import { signed } from '../../lib/format';
-import { legLabel } from '../../store/workspace';
+import { legLabel } from '../../position/model';
 import { Button, InfoTip } from '../../ui/primitives';
 import { cx, signTone } from '../../ui/util';
 import { GuideLink } from '../guide/GuideLink';

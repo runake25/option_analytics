@@ -6,7 +6,7 @@ import { expiryTime, spreadPct } from '../../lib/options';
 import { BOOK_STALE_S, useBookAge } from '../../lib/useBookAge';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { useNow } from '../../lib/useNow';
-import { legLabel } from '../../store/workspace';
+import { legLabel } from '../../position/model';
 import type { OptionData } from '../../types';
 import { Empty, InfoTip, Panel, Pill, SkeletonRows, Stat } from '../../ui/primitives';
 import { AddControls, QuoteTable, WatchStar } from '../chain/ContractParts';

@@ -1,5 +1,5 @@
 import { normCdf } from '../../lib/black76';
-import type { ModelData } from '../../lib/useModel';
+import type { ModelData } from '../../lib/modelTypes';
 import { sviIv, sviW, type SviParams } from '../../vol/svi';
 import type { Slice } from '../../vol/smile';
 

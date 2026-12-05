@@ -1,6 +1,5 @@
-import { linearPnlAt, pnlAt, toLinear, type Leg, type Linear, type PricedLeg, type PricedLinear, type Valuation } from '../../position/model';
+import { legLabel, linearPnlAt, pnlAt, toLinear, type Leg, type Linear, type PricedLeg, type PricedLinear, type Valuation } from '../../position/model';
 import { int } from '../../lib/format';
-import { legLabel } from '../../store/workspace';
 import type { StrategyKind } from '../../hedge/strategies';
 import { expiryTime } from '../../lib/options';
 import type { ExpirySummary } from '../../lib/options';

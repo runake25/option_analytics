@@ -91,6 +91,9 @@ export function nearTheMoney(rows: ChainRow[], forward: number, n = 10, count = 
 /** "Near ATM" spans this many 1σ moves either side of the forward: about 95% of lognormal outcomes. */
 export const NEAR_SIGMAS = 2;
 
+/** Strikes either side of the forward that "Near ATM" shows when the expiry has no ATM IV to size the window by. */
+export const NEAR_DEFAULT = 10;
+
 /**
  * Rows whose strike lies within `half` of the forward, plus enough to keep at least `minSide` strikes on each side of
  * it, so a short expiry's tight range still reads as a ladder.
