@@ -73,10 +73,12 @@ services:
       - REDIS_URL=redis:6379
       - TIMESCALEDB_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@timescaledb:5432/${POSTGRES_DB:-crypto_options_db}?sslmode=disable
       - CURRENCIES=${CURRENCIES:-BTC,ETH}
-      - EXPIRY_MONTHS=${EXPIRY_MONTHS:-6}
-      - MAX_STRIKE_DISTANCE=${MAX_STRIKE_DISTANCE:-0.4}
-      - POLL_INTERVAL=${POLL_INTERVAL:-10s}
-      - PUBLISH_INTERVAL=${PUBLISH_INTERVAL:-1s}
+      - EXPIRY_MONTHS=${EXPIRY_MONTHS:-0}
+      - MAX_STRIKE_DISTANCE=${MAX_STRIKE_DISTANCE:-0}
+      - UNIVERSE_REFRESH=${UNIVERSE_REFRESH:-10m}
+      - FEED_SHARDS=${FEED_SHARDS:-4}
+      - PUBLISH_INTERVAL=${PUBLISH_INTERVAL:-100ms}
+      - MODEL_INTERVAL=${MODEL_INTERVAL:-15s}
       - PERSIST_INTERVAL=${PERSIST_INTERVAL:-60s}
     depends_on:
       redis:
@@ -93,7 +95,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 256M
+          memory: 512M
 
   frontend:
     build:

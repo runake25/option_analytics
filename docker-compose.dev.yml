@@ -53,8 +53,12 @@ services:
       - REDIS_URL=redis:6379
       - TIMESCALEDB_URL=postgres://postgres:postgres@timescaledb:5432/crypto_options_db?sslmode=disable
       - CURRENCIES=BTC,ETH
-      - EXPIRY_MONTHS=6
-      - MAX_STRIKE_DISTANCE=0.4
+      - EXPIRY_MONTHS=0
+      - MAX_STRIKE_DISTANCE=0
+      - UNIVERSE_REFRESH=10m
+      - FEED_SHARDS=4
+      - PUBLISH_INTERVAL=100ms
+      - MODEL_INTERVAL=15s
     depends_on:
       redis:
         condition: service_healthy
