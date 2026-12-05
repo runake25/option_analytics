@@ -199,7 +199,7 @@ const ABOUT = {
   stream: 'The Deribit WebSocket that delivers marks and implied vols about once a second. Without it prices stop updating.',
   age: 'Seconds since the newest Deribit update reached our server. Healthy below 3 s (marks arrive about once a second), Watch below 10 s (the order-book poll interval), Degraded below 30 s, Down from 30 s, the same limit the server’s readiness probe uses.',
   priced: 'Tracked contracts that have a mark. A few new or far strikes can wait for their first mark, so Healthy is 98% or more; Watch from 80%; Degraded below; Down when none are priced.',
-  tab: 'This browser’s own connection. Live streams every batch; Polling fetches over HTTP every 10 s, so prices can lag; Offline gets nothing.',
+  tab: 'This browser’s own connection. Live streams every batch; Polling fetches over HTTP every 5 s, so prices can lag; Offline gets nothing.',
   publisher: 'The server sends one batch of changes per 1 s tick, skipping ticks with nothing new. Down if no batch went out over the last ~10 s while new data kept arriving.',
   redis: 'Redis relays each batch to the WebSocket servers and keeps a warm copy for restarts. A fallback is a batch whose Redis write failed and went straight to this server’s browsers instead, so you still got it. Only fallbacks while this page has been watching count: Watch for any, Degraded from 10% of batches.',
   writes: 'Snapshots written to TimescaleDB for the price and IV history charts, once a minute. Only errors while this page has been watching count: Degraded for any (each is a missing minute of history). Errors from before it opened are listed and raise no tier, unless they are 1% or more of all writes since start (Watch) before a second reading arrives.',
@@ -448,7 +448,7 @@ function tabCheck(tab: HealthInput['tab']): Check {
     case 'connecting':
       return { ...base, tier: 'watch', value: 'Connecting', note, problem: 'this tab is connecting to the live stream' };
     case 'polling':
-      return { ...base, tier: 'degraded', value: 'Polling', note: 'Over HTTP every 10 s', problem: 'this tab lost its live stream and polls every 10 s, so prices can lag by up to 10 s' };
+      return { ...base, tier: 'degraded', value: 'Polling', note: 'Over HTTP every 5 s', problem: 'this tab lost its live stream and polls every 5 s, so prices can lag by up to 5 s' };
     default:
       return { ...base, tier: 'down', value: 'Offline', note: 'No data from the server', problem: 'this tab cannot reach the server' };
   }

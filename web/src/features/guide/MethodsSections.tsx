@@ -72,7 +72,7 @@ export function DataSection() {
           ['What is tracked', 'Expiries up to about 6 months out and strikes within ±40% of spot when the instrument list is loaded; the list is refreshed every hour and expired contracts are dropped.'],
           ['Derived on our server', <>Greeks and the implied vol of the bid and ask (<A to="black76">Black-76</A>, <A to="iv">IV</A>), and the <A to="bates">Bates model</A> fit once a minute.</>],
           ['Derived in your browser', 'SVI smiles and the surface, expiry facts, payoff, probability of profit, scenarios and hedge ideas.'],
-          ['To your browser', 'The server publishes one batched diff per second over a WebSocket with sequence numbers; a gap triggers a full resync. If the WebSocket fails the page polls over HTTP every 10 seconds.'],
+          ['To your browser', 'The server publishes one batched diff per second over a WebSocket with sequence numbers; a gap triggers a full resync. If the WebSocket fails the page polls over HTTP every 5 seconds.'],
           ['History', 'A snapshot of the chain is written to TimescaleDB every minute by default. The contract page reads it at 15m, 1h, 4h, 24h and 7d ranges from raw snapshots and 1-minute, 15-minute and hourly roll-ups.'],
         ]}
       />

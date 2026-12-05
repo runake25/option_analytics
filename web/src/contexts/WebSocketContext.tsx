@@ -10,7 +10,7 @@ const MAX_RECONNECT_MS = 30_000;
 // (index prices change constantly), so a minute of silence means a dead socket.
 const STALE_SOCKET_MS = 60_000;
 // While the socket is down, keep the table fresh over plain HTTP.
-const POLL_MS = 10_000;
+const POLL_MS = 5_000;
 // A connection must stay up this long before the reconnect backoff resets.
 const STABLE_SOCKET_MS = 10_000;
 // The server rate-limits resync requests per client; match it so we never spam.
