@@ -222,7 +222,6 @@ function ReliabilityPanel({ m, h, live, tone }: { m: Metrics; h: Sample[]; live:
   const err = pub?.last_redis_error || 'None';
   const errors = m.persistence_worker?.errors_count ?? 0;
   const snapPerMin = m.uptime_seconds > 0 ? ((m.persistence_worker?.snapshots_written ?? 0) / m.uptime_seconds) * 60 : null;
-  const restPoll = series(h, (x) => x.pipeline?.feed.last_poll_ms);
   const reconnects = feed?.reconnects ?? 0;
   return (
     <Panel title="Reliability">
@@ -234,11 +233,9 @@ function ReliabilityPanel({ m, h, live, tone }: { m: Metrics; h: Sample[]; live:
         <Group title="Feed" />
         <Row label="Stream reconnects" tip="Times the Deribit stream reconnected since the service started; each is a short gap." value={num0(reconnects)} tone={countTone(reconnects)} />
         <Row
-          label="REST poll"
-          tip="Order books come from a periodic REST poll; marks and IV come from the stream. The value is how long the last poll took."
-          sub={`every ${feed?.poll_interval_s ?? DASH} s`}
-          value={`${feed?.last_poll_ms ?? DASH} ms`}
-          trend={<Trend values={restPoll} fmt={(v) => `${num0(v)} ms`} label="REST poll" />}
+          label="Stream connections"
+          tip="Deribit WebSocket connections the service holds open. Every option streams from its own ticker (quotes, sizes, mark, IV, open interest, volume) and the tickers are spread across these connections."
+          value={feed?.shards === undefined ? DASH : num0(feed.shards)}
         />
         <Group title="Redis and history" />
         <Row
@@ -291,7 +288,7 @@ function RuntimePanel({ m, h, now }: { m: Metrics; h: Sample[]; now: number }) {
         <Row label="Heap in use" tip="Memory the Go heap is using; 'held' adds idle spans not yet returned to the OS." sub={heapIdle === undefined ? undefined : `${bytes(rt.heap_inuse + heapIdle)} held`} value={bytes(rt.heap_inuse)} />
         <Row label="Allocation rate" value={`${num1(rt.alloc_rate_mb_sec)} MB/s`} trend={<Trend values={series(h, (x) => x.go_runtime.alloc_rate_mb_sec)} fmt={(v) => `${num1(v)} MB/s`} label="Allocation rate" />} />
         <Row label="Goroutines" value={num0(rt.num_goroutine)} tone={rt.num_goroutine > GOROUTINES.watch ? 'text-warn' : undefined} trend={<Trend values={series(h, (x) => x.go_runtime.num_goroutine)} fmt={num0} label="Goroutines" />} />
-        <Group title="Bates calibration" note="about every minute" />
+        <Group title="Bates calibration" note="about every 15 seconds" />
         <div className="h-[20px]" />
         <div className="flex h-[20px] items-center justify-end text-[11px] text-muted">BTC</div>
         <div className="flex h-[20px] items-center justify-end text-[11px] text-muted">ETH</div>

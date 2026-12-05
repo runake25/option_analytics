@@ -429,7 +429,7 @@ export function MarketsPage() {
 
   const lo = chainAll[0]?.strike;
   const hi = chainAll[chainAll.length - 1]?.strike;
-  const tracked = `Strikes tracked for this expiry: ${lo !== undefined && hi !== undefined ? `${int(lo)}–${int(hi)}` : 'none yet'}. This site follows strikes within about ±40% of the forward and expiries up to about 6 months.`;
+  const tracked = `Strikes tracked for this expiry: ${lo !== undefined && hi !== undefined ? `${int(lo)}–${int(hi)}` : 'none yet'}. This site follows every strike and expiry Deribit lists.`;
   const setView = (v: View) =>
     setParams(
       (p) => {

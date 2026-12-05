@@ -15,6 +15,9 @@ export interface OptionData {
   mark_iv: number;
   bid_price: number;
   ask_price: number;
+  /** Contracts at the best bid / ask; 0 when that side is empty. Older servers omit them: treat missing like 0. */
+  bid_size?: number;
+  ask_size?: number;
   bid_iv: number;
   ask_iv: number;
   open_interest: number;

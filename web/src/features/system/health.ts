@@ -48,14 +48,15 @@ const POLL_S = REFRESH_MS / 1000;
 export const METRICS_AGE_S = { watch: 4 * POLL_S, down: 30 };
 
 /**
- * Data age: seconds since the newest Deribit update reached the server's store. Marks stream in about once a second
- * (live readings sit at 0.1 to 0.5 s).
- *   Healthy  < 3 s   up to two missed one-second mark batches is ordinary jitter.
- *   Watch    < 10 s  several batches missed, but still inside the 10 s order-book poll.
- *   Degraded < 30 s  even the REST poll has not refreshed anything; prices are visibly late.
+ * Data age: seconds since the newest Deribit update reached the server's store. Every option streams from its own
+ * ticker (about 1,800 updates/s across ~2,200 options), so the newest update anywhere is normally a fraction of a second
+ * old, and the server publishes a diff every 100 ms.
+ *   Healthy  < 2 s   a GC pause, a network blip or a handful of missed publish ticks is ordinary jitter.
+ *   Watch    < 5 s   a real gap in the stream, but not yet older than this tab's own 5 s HTTP fallback poll.
+ *   Degraded < 30 s  the stream is now staler than polling would be; prices are visibly late.
  *   Down     >= 30 s the server's own readiness probe (/health/ready) and the status bar call data stale at 30 s.
  */
-export const DATA_AGE_S = { watch: 3, degraded: 10, down: 30 };
+export const DATA_AGE_S = { watch: 2, degraded: 5, down: 30 };
 
 /**
  * Share of tracked contracts that have a mark. New listings and far strikes can wait a moment for their first mark,
@@ -65,7 +66,7 @@ export const DATA_AGE_S = { watch: 3, degraded: 10, down: 30 };
 export const PRICED_SHARE = { ok: 0.98, watch: 0.8 };
 
 /**
- * Publisher stall. It sends one batch per tick (1 s) but skips ticks with nothing new, so a low rate is normal in a
+ * Publisher stall. It sends one batch per tick (100 ms) but skips ticks with nothing new, so a low rate is normal in a
  * quiet market. Judged over the last ~10 s of server uptime (two polls): no batch at all while the feed delivered new
  * messages is a stall (Down); no batch and no new messages is idle (Watch, the stream checks explain why).
  */
@@ -91,7 +92,7 @@ export const WRITE_ERROR_SHARE = { lifetimeWatch: 0.01 };
 
 /**
  * Stream handling, 99th percentile, as a share of the publish interval: handling that eats into the tick delays the
- * batch. Healthy below 5% of the tick (50 ms at 1 s), Watch below 25% (250 ms), Degraded from there.
+ * batch. Healthy below 5% of the tick (5 ms at 100 ms), Watch below 25% (25 ms), Degraded from there.
  */
 export const HANDLING_P99_SHARE = { watch: 0.05, degraded: 0.25 };
 
@@ -105,7 +106,7 @@ export const FRESHNESS_P95_US = { watch: 1_000_000, degraded: 3_000_000 };
 export const GC_CPU_SHARE = { watch: 0.05, degraded: 0.15 };
 export const GOROUTINES = { watch: 200, degraded: 1000 };
 
-/** The server refits Bates once a minute; ten missed fits is Watch. A fit that cannot be read at all is Degraded (rich/cheap flags go blank). */
+/** The server refits Bates every 15 s; a fit over 10 minutes old (about 40 missed refits) is Watch. A fit that cannot be read at all is Degraded (rich/cheap flags go blank). */
 export const FIT_STALE_MS = 10 * 60_000;
 
 // ---------------------------------------------------------------- types
@@ -196,17 +197,17 @@ function band(v: number, t: { watch: number; degraded: number; down?: number }):
 
 const ABOUT = {
   metrics: 'Whether this page can read /api/metrics, which every server-side check below depends on. Read every 5 seconds.',
-  stream: 'The Deribit WebSocket that delivers marks and implied vols about once a second. Without it prices stop updating.',
-  age: 'Seconds since the newest Deribit update reached our server. Healthy below 3 s (marks arrive about once a second), Watch below 10 s (the order-book poll interval), Degraded below 30 s, Down from 30 s, the same limit the server’s readiness probe uses.',
+  stream: 'The Deribit WebSocket connections that deliver every option’s ticker (quotes, sizes, mark, implied vol, open interest, volume) as it changes. Without them prices stop updating.',
+  age: 'Seconds since the newest Deribit update reached our server. Every option streams from its own ticker, so across ~2,200 options the newest update is normally a fraction of a second old. Healthy below 2 s (a pause or a few missed publish ticks), Watch below 5 s (a real gap, but still younger than this tab’s 5 s HTTP fallback poll), Degraded below 30 s (staler than polling would be), Down from 30 s, the same limit the server’s readiness probe uses.',
   priced: 'Tracked contracts that have a mark. A few new or far strikes can wait for their first mark, so Healthy is 98% or more; Watch from 80%; Degraded below; Down when none are priced.',
-  tab: 'This browser’s own connection. Live streams every batch; Polling fetches over HTTP every 10 s, so prices can lag; Offline gets nothing.',
-  publisher: 'The server sends one batch of changes per 1 s tick, skipping ticks with nothing new. Down if no batch went out over the last ~10 s while new data kept arriving.',
+  tab: 'This browser’s own connection. Live streams every batch; Polling fetches over HTTP every 5 s, so prices can lag; Offline gets nothing.',
+  publisher: 'The server sends a batch of changes at most once per publish interval (about 100 ms), skipping ticks with nothing new. Down if no batch went out over the last ~10 s while new data kept arriving.',
   redis: 'Redis relays each batch to the WebSocket servers and keeps a warm copy for restarts. A fallback is a batch whose Redis write failed and went straight to this server’s browsers instead, so you still got it. Only fallbacks while this page has been watching count: Watch for any, Degraded from 10% of batches.',
   writes: 'Snapshots written to TimescaleDB for the price and IV history charts, once a minute. Only errors while this page has been watching count: Degraded for any (each is a missing minute of history). Errors from before it opened are listed and raise no tier, unless they are 1% or more of all writes since start (Watch) before a second reading arrives.',
-  handling: 'Time to process one stream message, 99th percentile, against the 1 s publish tick: Healthy below 5% of it, Watch below 25%, Degraded from there.',
+  handling: 'Time to process one stream message, 99th percentile, against the publish interval (about 100 ms): Healthy below 5% of it, Watch below 25%, Degraded from there; the thresholds shown on the check follow the interval the server reports.',
   freshness: 'Deribit’s timestamp to our store, 95th percentile (includes clock skew). Healthy below 1 s, Watch below 3 s, Degraded from 3 s.',
   runtime: 'Go service health: share of CPU spent on garbage collection since start (Watch from 5%, Degraded from 15%) and goroutine count (Watch above 200, Degraded above 1,000, a likely leak).',
-  fits: 'The Bates model the server refits once a minute; rich and cheap flags across the site come from it. Watch if a fit is older than 10 minutes, Degraded if it cannot be read. Details on the Volatility page.',
+  fits: 'The Bates model the server refits every 15 s; rich and cheap flags across the site come from it. Watch if a fit is older than 10 minutes, Degraded if it cannot be read. Details on the Volatility page.',
 };
 
 function metricsCheck(i: HealthInput, readingAgeS: number | null): Check {
@@ -231,7 +232,7 @@ function metricsCheck(i: HealthInput, readingAgeS: number | null): Check {
 function serverChecks(m: Metrics, h: Sample[]): Check[] {
   const feed = m.pipeline?.feed;
   const pub = m.pipeline?.publisher;
-  const tickMs = pub?.interval_ms || 1000;
+  const tickMs = pub?.interval_ms || 100;
   const out: Check[] = [];
 
   // Deribit stream
@@ -244,14 +245,14 @@ function serverChecks(m: Metrics, h: Sample[]): Check[] {
       out.push(
         rc && rc.d > 0
           ? { ...base, tier: 'watch', value: 'Connected', note: `${plural(rc.d, 'reconnect')} in ${rc.minutes} min`, problem: `the Deribit stream reconnected ${plural(rc.d, 'time')} in the last ${rc.minutes} min` }
-          : { ...base, tier: 'ok', value: 'Connected', note: `${plural(feed.channels, 'channel')}, ${plural(feed.reconnects, 'reconnect')} since start` },
+          : { ...base, tier: 'ok', value: 'Connected', note: `${feed.shards ? `${plural(feed.shards, 'connection')}, ` : ''}${plural(feed.channels, 'channel')}, ${plural(feed.reconnects, 'reconnect')} since start` },
       );
     }
   }
 
   // Data age
   {
-    const base = { id: 'age' as const, label: 'Data age', critical: true, rule: 'Watch ≥ 3 s, Degraded ≥ 10 s, Down ≥ 30 s', about: ABOUT.age };
+    const base = { id: 'age' as const, label: 'Data age', critical: true, rule: 'Watch ≥ 2 s, Degraded ≥ 5 s, Down ≥ 30 s', about: ABOUT.age };
     const age = feed?.data_age_seconds;
     if (age === undefined) out.push({ ...base, tier: 'unknown', value: '—', note: 'Not in the metrics' });
     else if (age < 0)
@@ -448,7 +449,7 @@ function tabCheck(tab: HealthInput['tab']): Check {
     case 'connecting':
       return { ...base, tier: 'watch', value: 'Connecting', note, problem: 'this tab is connecting to the live stream' };
     case 'polling':
-      return { ...base, tier: 'degraded', value: 'Polling', note: 'Over HTTP every 10 s', problem: 'this tab lost its live stream and polls every 10 s, so prices can lag by up to 10 s' };
+      return { ...base, tier: 'degraded', value: 'Polling', note: 'Over HTTP every 5 s', problem: 'this tab lost its live stream and polls every 5 s, so prices can lag by up to 5 s' };
     default:
       return { ...base, tier: 'down', value: 'Offline', note: 'No data from the server', problem: 'this tab cannot reach the server' };
   }

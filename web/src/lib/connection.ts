@@ -11,7 +11,7 @@ export function statusText(status: ConnectionStatus, hasData: boolean): string {
     case 'connecting':
       return hasData ? 'Reconnecting · last prices held' : 'Connecting to Deribit feed';
     case 'polling':
-      return 'Live via HTTP · 10 s refresh';
+      return 'Live via HTTP · 5 s refresh';
     case 'offline':
       return hasData ? 'Feed offline · last prices held' : 'Feed offline';
   }
