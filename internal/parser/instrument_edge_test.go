@@ -1,17 +1,14 @@
 package parser
 
-// Audit tests for the parser seam. Each test is named after its finding in
-// .audit/findings-api.md and asserts the correct behaviour, so it fails until the bug is fixed.
-
 import (
 	"fmt"
 	"sync"
 	"testing"
 )
 
-// parser-01: an expiry token that is not a date is accepted; ExpirationTime silently becomes the
+// an expiry token that is not a date is accepted; ExpirationTime silently becomes the
 // zero time, which downstream code treats as "expired long ago" (no theoretical price, T < 0).
-func TestAudit_parser01_UnparseableExpiryIsAnError(t *testing.T) {
+func TestUnparseableExpiryIsAnError(t *testing.T) {
 	for _, name := range []string{"BTC-NOTADATE-100000-C", "BTC-30FEB26-100000-C", "BTC-99XXX99-100000-P"} {
 		t.Run(name, func(t *testing.T) {
 			instrumentCache = sync.Map{}
@@ -23,8 +20,8 @@ func TestAudit_parser01_UnparseableExpiryIsAnError(t *testing.T) {
 	}
 }
 
-// parser-02: strconv.ParseFloat accepts NaN, Inf and zero, so degenerate strikes parse as valid.
-func TestAudit_parser02_NonFiniteOrNonPositiveStrikeIsAnError(t *testing.T) {
+// strconv.ParseFloat accepts NaN, Inf and zero, so degenerate strikes parse as valid.
+func TestNonFiniteOrNonPositiveStrikeIsAnError(t *testing.T) {
 	for _, strike := range []string{"NaN", "Inf", "infinity", "0", "0.0"} {
 		name := "BTC-25OCT26-" + strike + "-C"
 		t.Run(strike, func(t *testing.T) {
@@ -36,12 +33,13 @@ func TestAudit_parser02_NonFiniteOrNonPositiveStrikeIsAnError(t *testing.T) {
 	}
 }
 
-// parser-03: GetParsedInstrument caches every distinct name it can parse, forever, and the history
+// GetParsedInstrument caches every distinct name it can parse, forever, and the history
 // endpoint passes it a name straight from the URL. The cache is therefore an unbounded,
 // attacker-fillable map. Deribit lists well under 10,000 BTC/ETH option instruments.
-func TestAudit_parser03_InstrumentCacheIsBounded(t *testing.T) {
+func TestOnDemandInstrumentCacheIsBounded(t *testing.T) {
 	instrumentCache = sync.Map{}
-	t.Cleanup(func() { instrumentCache = sync.Map{} })
+	lazyEntries.Store(0)
+	t.Cleanup(func() { instrumentCache = sync.Map{}; lazyEntries.Store(0) })
 	const requests = 200_000
 	for i := 0; i < requests; i++ {
 		_, _ = GetParsedInstrument(fmt.Sprintf("BTC-25OCT26-%d-C", 1000+i))
