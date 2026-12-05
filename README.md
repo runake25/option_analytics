@@ -31,7 +31,7 @@ multi-leg structure pays, or how a quote compares with a fitted model. This proj
 - It sends **one compressed diff per second** to every browser through Redis Pub/Sub, and keeps minute history in
   TimescaleDB.
 
-The whole backend runs on a **$7/month, 1 GB instance**. Getting there meant redesigning the ingestion pipeline (see
+The whole stack fits on a **$7/month, 1 GB instance** (~350 MB at runtime). Getting there meant redesigning the ingestion pipeline (see
 [Cost-driven redesign](#cost-driven-redesign-v2)).
 
 > Everything that looks like trading is **simulated**: books live in your browser and no page ever sends an order.
@@ -230,7 +230,7 @@ curl localhost:8080/api/metrics   # live percentiles, cache hit rates, pool dept
 | Resilience | `sony/gobreaker` | A slow Redis can't stall ingestion |
 | History | TimescaleDB | Continuous aggregates compute 1 m / 15 m / 1 h rollups without a batch job |
 | Frontend | React 19, TypeScript (strict), Vite 7, Tailwind v4, zustand | Every chart is hand-written SVG; the simulated workspace persists in localStorage |
-| Infra | Docker multi-stage builds, Compose, nginx, Let's Encrypt | Runs on one 1 GB Lightsail instance |
+| Infra | Docker multi-stage builds, Compose, nginx, Let's Encrypt | One host; the stack fits in 1 GB |
 
 ## Running it
 
@@ -272,7 +272,7 @@ cd web && npx tsc -b && npx eslint src
 
 ### Configuration
 
-The backend reads its configuration from the environment; `.env.production` is the template.
+The backend reads its configuration from the environment; `.env.example` is the template.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -290,24 +290,24 @@ The backend reads its configuration from the environment; `.env.production` is t
 `docker-compose.prod.yml` runs the whole stack behind nginx with Let's Encrypt certificates and fits a **1 GB
 instance** (~350 MB at runtime; a 2 GB swap file covers the build).
 
-1. On a fresh Ubuntu 24.04 machine with ports 80 and 443 open (Deribit has no IPv6 address, so the instance needs
+1. On a fresh Ubuntu 24.04+ machine with ports 80 and 443 open (Deribit has no IPv6 address, so the instance needs
    IPv4), run:
 
    ```bash
-   curl -fsSLO https://raw.githubusercontent.com/runake25/option_analytics/main/scripts/lightsail-setup.sh
-   REPO_URL=https://github.com/runake25/option_analytics.git bash lightsail-setup.sh
+   curl -fsSLO https://raw.githubusercontent.com/runake25/option_analytics/main/scripts/setup-server.sh
+   bash setup-server.sh
    ```
 
    This installs Docker, adds swap and clones the repository.
 2. Create the environment file and fill in `DOMAIN`, `POSTGRES_PASSWORD` and `SSL_EMAIL`:
 
    ```bash
-   cp .env.production .env
+   cp .env.example .env
    ```
 
    Also set your domain in `nginx/nginx.conf`.
 3. Point DNS at the instance, then issue certificates with `bash scripts/init-ssl.sh`.
-4. Re-run `bash scripts/lightsail-setup.sh` to build and start everything.
+4. Re-run `bash scripts/setup-server.sh` to build and start everything.
 5. Add `scripts/renew-cert.sh` to cron for daily renewal checks.
 
 ## Repository layout
@@ -325,7 +325,8 @@ internal/cache       Redis client and circuit breaker
 internal/database    TimescaleDB pool and persistence worker
 internal/metrics     latency percentiles, freshness, runtime stats
 internal/api         REST handlers, including /api/model
-scripts/             SQL schema, aggregates and retention; setup and TLS scripts
+scripts/             SQL schema, retention and aggregates; server setup and TLS scripts
+mcp/                 read-only MCP server: live surface and strategy pricing for AI clients
 web/src/features/    one folder per page (chain, option, builder, vol, system, guide, settings)
 web/src/lib, vol/, position/, hedge/   option maths, SVI, payoff and hedge engines in TypeScript
 ```
