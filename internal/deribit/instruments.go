@@ -150,8 +150,12 @@ func parseInstrumentName(name string) InstrumentParts {
 	return parts
 }
 
-// FilterByExpiration filters instruments expiring within the specified months from now
+// FilterByExpiration filters instruments expiring within the specified months
+// from now. months <= 0 means no limit.
 func FilterByExpiration(instruments []Instrument, months int) []Instrument {
+	if months <= 0 {
+		return instruments
+	}
 	now := time.Now()
 	maxExpiry := now.AddDate(0, months, 0).Unix() * 1000 // Convert to milliseconds
 
@@ -195,10 +199,11 @@ func GetIndexPrice(currency string) (float64, error) {
 }
 
 // FilterByStrikeDistance filters instruments by strike distance from spot price
-// maxDistancePct: maximum distance as percentage (e.g., 0.5 = 50% from spot)
+// maxDistancePct: maximum distance as a fraction of spot (e.g., 0.5 = 50% from
+// spot); <= 0 means no limit.
 func FilterByStrikeDistance(instruments []Instrument, spotPrice float64, maxDistancePct float64) []Instrument {
-	if spotPrice <= 0 {
-		return instruments // Can't filter without spot price
+	if spotPrice <= 0 || maxDistancePct <= 0 {
+		return instruments // No limit, or can't filter without spot price
 	}
 
 	filtered := make([]Instrument, 0, len(instruments))

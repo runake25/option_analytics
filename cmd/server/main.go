@@ -45,9 +45,9 @@ func main() {
 
 	cfg := feed.Config{
 		Currencies:        envList("CURRENCIES", "BTC,ETH"),
-		ExpiryMonths:      envInt("EXPIRY_MONTHS", 6),
-		MaxStrikeDistance: envFloat("MAX_STRIKE_DISTANCE", 0.4),
-		UniverseRefresh:   envDuration("UNIVERSE_REFRESH", time.Hour),
+		ExpiryMonths:      envInt("EXPIRY_MONTHS", 0),
+		MaxStrikeDistance: envFloat("MAX_STRIKE_DISTANCE", 0),
+		UniverseRefresh:   envDuration("UNIVERSE_REFRESH", 10*time.Minute),
 	}
 	publishInterval := envDuration("PUBLISH_INTERVAL", time.Second)
 	persistInterval := envDuration("PERSIST_INTERVAL", time.Minute)
