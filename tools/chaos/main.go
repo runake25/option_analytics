@@ -83,7 +83,7 @@ func main() {
 		"CURRENCIES=BTC,ETH", "EXPIRY_MONTHS=6", "MAX_STRIKE_DISTANCE=0.4",
 		"FEED_SHARDS=4",
 		"DERIBIT_WS_URL=ws://" + relay.Addr + "/ws/api/v2",
-		"CHAOS_LISTEN=" + listen,
+		"HTTP_ADDR=" + listen,
 	}
 	runs := 0
 	newBackend := func() *Proc {
@@ -250,43 +250,33 @@ func main() {
 	logf("wrote %s", filepath.Join(*out, "results.json"))
 }
 
-// buildServer builds ./cmd/server into out/server. The source binds a fixed ":8080", which
-// another process on this host holds, so the build swaps that one literal for the
-// CHAOS_LISTEN environment variable through a build overlay. The repository is not changed.
+// buildServer builds ./cmd/server into out/server. The Deribit REST base URL is a constant, so
+// the build swaps that one literal for the REST proxy's address through a build overlay (the
+// repository is not changed). The listen address comes from HTTP_ADDR.
 func buildServer(out string, port int) (bin, listen string, err error) {
-	restLit := `"https://www.deribit.com/api/v2"`
-	restPatched := ""
-	src, err := os.ReadFile("cmd/server/main.go")
+	listen = fmt.Sprintf(":%d", port)
+	args := []string{"build", "-o", filepath.Join(out, "server")}
+	const restLit = `"https://www.deribit.com/api/v2"`
+	rsrc, err := os.ReadFile("internal/deribit/instruments.go")
 	if err != nil {
 		return "", "", err
 	}
-	const lit = `Addr: ":8080"`
-	args := []string{"build", "-o", filepath.Join(out, "server")}
-	listen = ":8080"
-	if strings.Contains(string(src), lit) {
-		patched := filepath.Join(out, "main_patched.go")
-		if err := os.WriteFile(patched, []byte(strings.Replace(string(src), lit, `Addr: os.Getenv("CHAOS_LISTEN")`, 1)), 0o644); err != nil {
+	if strings.Contains(string(rsrc), restLit) {
+		patched := filepath.Join(out, "instruments_patched.go")
+		src := strings.Replace(string(rsrc), restLit, fmt.Sprintf(`"http://127.0.0.1:%d/api/v2"`, port+1), 1)
+		if err := os.WriteFile(patched, []byte(src), 0o644); err != nil {
 			return "", "", err
 		}
-		abs, _ := filepath.Abs("cmd/server/main.go")
+		abs, _ := filepath.Abs("internal/deribit/instruments.go")
 		pabs, _ := filepath.Abs(patched)
-		replace := map[string]string{abs: pabs}
-		if rsrc, rerr := os.ReadFile("internal/deribit/instruments.go"); rerr == nil && strings.Contains(string(rsrc), restLit) {
-			restPatched = filepath.Join(out, "instruments_patched.go")
-			must(os.WriteFile(restPatched, []byte(strings.Replace(string(rsrc), restLit, fmt.Sprintf(`"http://127.0.0.1:%d/api/v2"`, port+1), 1)), 0o644))
-			rabs, _ := filepath.Abs("internal/deribit/instruments.go")
-			rpabs, _ := filepath.Abs(restPatched)
-			replace[rabs] = rpabs
-		}
-		ov, _ := json.Marshal(map[string]any{"Replace": replace})
+		ov, _ := json.Marshal(map[string]any{"Replace": map[string]string{abs: pabs}})
 		ovPath := filepath.Join(out, "overlay.json")
 		if err := os.WriteFile(ovPath, ov, 0o644); err != nil {
 			return "", "", err
 		}
 		args = append(args, "-overlay", ovPath)
-		listen = fmt.Sprintf(":%d", port)
 	} else {
-		log.Printf("warning: cmd/server/main.go no longer has the :8080 literal; the backend will bind :8080")
+		log.Printf("warning: the Deribit REST URL literal is gone; REST calls will not go through the proxy")
 	}
 	cmd := exec.Command("go", append(args, "./cmd/server")...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
