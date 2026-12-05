@@ -19,7 +19,6 @@ import (
 	"go.uber.org/zap"
 
 	"crypto-options-analytics/internal/api"
-	"crypto-options-analytics/internal/compute"
 	"crypto-options-analytics/internal/database"
 	"crypto-options-analytics/internal/feed"
 	"crypto-options-analytics/internal/live"
@@ -108,12 +107,9 @@ func main() {
 
 	// --- HTTP ------------------------------------------------------------------
 	router := mux.NewRouter()
-	ivManager := compute.NewIVSurfaceManager()
 	router.HandleFunc("/api/options", api.GetOptionsHandler(store)).Methods("GET")
 	router.HandleFunc("/api/index-prices", api.GetIndexPricesHandler(store)).Methods("GET")
-	router.HandleFunc("/api/iv-surface/{underlying}", api.GetIVSurfaceHandler(ivManager, store)).Methods("GET")
 	router.HandleFunc("/api/model/{underlying}", api.GetModelHandler(calibrator)).Methods("GET")
-	router.HandleFunc("/api/debug/iv-surface-stats", api.GetIVSurfaceStatsHandler(ivManager)).Methods("GET")
 
 	var pwMetrics api.PersistenceWorkerMetrics
 	if persistenceWorker != nil {

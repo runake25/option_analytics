@@ -4,13 +4,10 @@ import (
 	"context"
 	"net/http"
 	"runtime"
-	"strconv"
 	"time"
 
 	"github.com/bytedance/sonic"
-	"github.com/gorilla/mux"
 
-	"crypto-options-analytics/internal/compute"
 	"crypto-options-analytics/internal/metrics"
 	"crypto-options-analytics/internal/types"
 )
@@ -33,34 +30,6 @@ func GetIndexPricesHandler(src IndexSource) http.HandlerFunc {
 // OptionCacheReader reads the live option chain
 type OptionCacheReader interface {
 	GetOptions(ctx context.Context, underlying string, optionType string) ([]*types.OptionState, error)
-}
-
-// OPTIMIZATION #10: Removed TimescaleDBReader interface (dead code - never used)
-
-// OPTIMIZATION #3: Helper function for parsing query parameters with validation
-func getIntParam(r *http.Request, key string, defaultVal, min, max int) int {
-	s := r.URL.Query().Get(key)
-	if s == "" {
-		return defaultVal
-	}
-	v, err := strconv.Atoi(s)
-	if err != nil || v < min || v > max {
-		return defaultVal
-	}
-	return v
-}
-
-// Helper for parsing float parameters
-func getFloatParam(r *http.Request, key string, defaultVal, min, max float64) float64 {
-	s := r.URL.Query().Get(key)
-	if s == "" {
-		return defaultVal
-	}
-	v, err := strconv.ParseFloat(s, 64)
-	if err != nil || v < min || v > max {
-		return defaultVal
-	}
-	return v
 }
 
 // GetOptionsHandler returns multiple options from Redis
@@ -185,78 +154,6 @@ func GetMetricsHandler(runtimeMonitor *metrics.RuntimeMonitor, latencyTracker *m
 
 		w.Header().Set("Content-Type", "application/json")
 		if err := sonic.ConfigDefault.NewEncoder(w).Encode(response); err != nil {
-			http.Error(w, `{"error":"Failed to encode response"}`, http.StatusInternalServerError)
-			return
-		}
-	}
-}
-
-// GetIVSurfaceHandler returns IV surface data for a specific underlying
-// OPTIMIZATION #4: Use Redis instead of in-memory store for consistency
-func GetIVSurfaceHandler(ivManager *compute.IVSurfaceManager, optionCache OptionCacheReader) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-		vars := mux.Vars(r)
-		underlying := vars["underlying"]
-
-		if underlying == "" {
-			http.Error(w, `{"error":"underlying parameter required"}`, http.StatusBadRequest)
-			return
-		}
-
-		// Validate underlying (must be BTC or ETH)
-		if underlying != "BTC" && underlying != "ETH" {
-			http.Error(w, `{"error":"underlying must be BTC or ETH"}`, http.StatusBadRequest)
-			return
-		}
-
-		// OPTIMIZATION #4: Fetch from Redis (single source of truth) instead of in-memory store
-		options, err := optionCache.GetOptions(ctx, underlying, "")
-		if err != nil || len(options) == 0 {
-			http.Error(w, `{"error":"No option data available"}`, http.StatusServiceUnavailable)
-			return
-		}
-
-		// Rebuild IV surface on-demand from Redis cache
-		ivManager.RebuildFromCache(underlying, options)
-
-		// OPTIMIZATION #3: Use helper functions for query parameters
-		interpolate := r.URL.Query().Get("interpolate") == "true"
-		gridSize := getIntParam(r, "grid_size", 20, 10, 100)
-		minMoneyness := getFloatParam(r, "min_moneyness", 0.7, 0.1, 2.0)
-		maxMoneyness := getFloatParam(r, "max_moneyness", 1.3, minMoneyness, 3.0)
-		minDays := getFloatParam(r, "min_days", 7.0, 0, 365)
-		maxDays := getFloatParam(r, "max_days", 365.0, minDays, 730)
-
-		// Get IV surface data (interpolated or actual)
-		var response compute.IVSurfaceResponse
-		if interpolate {
-			response = ivManager.GetInterpolatedGrid(underlying, gridSize, minMoneyness, maxMoneyness, minDays, maxDays)
-		} else {
-			response = ivManager.GetAllPoints(underlying)
-		}
-
-		// Validate spot price is available
-		if response.SpotPrice <= 0 {
-			http.Error(w, `{"error":"spot price not available yet, please wait for data"}`, http.StatusServiceUnavailable)
-			return
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		if err := sonic.ConfigDefault.NewEncoder(w).Encode(response); err != nil {
-			http.Error(w, `{"error":"Failed to encode response"}`, http.StatusInternalServerError)
-			return
-		}
-	}
-}
-
-// GetIVSurfaceStatsHandler returns debug statistics about IV surfaces
-func GetIVSurfaceStatsHandler(ivManager *compute.IVSurfaceManager) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		stats := ivManager.GetStats()
-
-		w.Header().Set("Content-Type", "application/json")
-		if err := sonic.ConfigDefault.NewEncoder(w).Encode(stats); err != nil {
 			http.Error(w, `{"error":"Failed to encode response"}`, http.StatusInternalServerError)
 			return
 		}

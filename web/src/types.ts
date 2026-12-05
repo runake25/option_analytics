@@ -34,22 +34,3 @@ export interface OptionData {
   price_deviation_abs?: number; // REST only, not on the WebSocket
   timestamp: string;
 }
-
-// IV Surface types
-export interface IVPoint {
-  strike: number;
-  moneyness: number;
-  expiration: string;
-  days_to_expiry: number;
-  iv: number;
-  option_type: string;
-  is_interpolated: boolean;
-}
-
-export interface IVSurfaceData {
-  underlying: string;
-  spot_price: number;
-  last_update: string;
-  calls: IVPoint[];
-  puts: IVPoint[];
-}
