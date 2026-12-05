@@ -368,3 +368,30 @@ func TestShardReconnectsAndResubscribesAfterDrop(t *testing.T) {
 		t.Errorf("reconnects = %v, want 1", f.Status()["reconnects"])
 	}
 }
+
+func TestUniverseChangeRestartsOnlyTheShardsItTouches(t *testing.T) {
+	d := newFakeDeribit(t)
+	names := syntheticNames(200)
+	f, _ := startFeed(t, d, 4, names)
+	eventually(t, "initial subscribe", func() bool { return len(subscribedUnion(d.live())) == len(channelSet(names, []string{"BTC"})) })
+	before := d.live()
+
+	next := append(slices.Clone(names), "BTC-26DEC26-5000-C")
+	if !f.setInstruments(next) {
+		t.Fatal("a changed set reported no change")
+	}
+	want := channelSet(next, []string{"BTC"})
+	eventually(t, "streams converge on the new set", func() bool {
+		live := d.live()
+		return len(live) == 4 && slices.Equal(subscribedUnion(live), want)
+	})
+	kept := 0
+	for _, c := range before {
+		if !c.isClosed() {
+			kept++
+		}
+	}
+	if kept != 3 || len(d.all()) != 5 {
+		t.Errorf("adding one instrument kept %d of 4 connections and opened %d new ones, want 3 kept and 1 new", kept, len(d.all())-4)
+	}
+}

@@ -9,7 +9,7 @@
 // Black-76 (see compute.Black76Greeks).
 //
 // The instrument universe is listed over REST at start and every UniverseRefresh.
-// When the set changes, the shard streams restart on the new channel set.
+// When the set changes, only the shards whose channels changed reconnect.
 package feed
 
 import (
@@ -48,26 +48,32 @@ type Feed struct {
 	latency   *metrics.LatencyTracker
 	freshness *metrics.FreshnessTracker
 
-	// mu guards the universe, the running streams and the bootstrap flag.
+	// mu guards the universe, the running shards and the bootstrap flag.
 	mu           sync.Mutex
 	names        []string // sorted instrument names the streams should cover
 	runCtx       context.Context
-	streams      *streamSet
+	running      []*shardRun // by shard id; nil where a shard has no channels
 	bootstrapped bool
 
 	// Counters shared by all shards.
 	shardsUp   atomic.Int64 // connections that have delivered data
-	shards     atomic.Int64 // connections in the current stream set
+	shards     atomic.Int64 // shard connections running
 	messages   atomic.Uint64
 	byChannel  [numKinds]atomic.Uint64 // messages per channel type, indexed by kind
 	reconnects atomic.Uint64
 	channels   atomic.Int64 // channels Deribit has acknowledged
 }
 
-// streamSet is one generation of shard connections.
-type streamSet struct {
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+// shardRun is one running shard connection and the channels it carries.
+type shardRun struct {
+	channels []string
+	cancel   context.CancelFunc
+	done     chan struct{}
+}
+
+func (r *shardRun) stop() {
+	r.cancel()
+	<-r.done
 }
 
 func New(cfg Config, store *state.Store, latency *metrics.LatencyTracker, freshness *metrics.FreshnessTracker) *Feed {
@@ -126,9 +132,8 @@ func (f *Feed) LoadUniverse() error {
 	return nil
 }
 
-// setInstruments makes names the set the streams cover. It restarts the shard
-// streams only when the set differs from the current one, so calling it again
-// with the same set does nothing.
+// setInstruments makes names the set the streams cover. Calling it again with
+// the same set does nothing.
 func (f *Feed) setInstruments(names []string) bool {
 	names = slices.Clone(names)
 	slices.Sort(names)
@@ -144,43 +149,58 @@ func (f *Feed) setInstruments(names []string) bool {
 	return true
 }
 
+// restartStreamsLocked brings the shards in line with f.names. A shard whose
+// channel list is unchanged keeps its connection, so adding a strike or pruning
+// an expiry only interrupts the shards those instruments hash to.
 func (f *Feed) restartStreamsLocked() {
-	f.stopStreamsLocked()
 	if f.runCtx == nil || f.runCtx.Err() != nil {
+		f.stopStreamsLocked()
 		return
 	}
-	ctx, cancel := context.WithCancel(f.runCtx)
-	set := &streamSet{cancel: cancel}
+	parts := partition(f.names, f.cfg.Currencies, f.cfg.Shards)
+	if len(f.running) != len(parts) {
+		f.stopStreamsLocked()
+		f.running = make([]*shardRun, len(parts))
+	}
 	n := 0
-	for id, channels := range partition(f.names, f.cfg.Currencies, f.cfg.Shards) {
+	for id, channels := range parts {
+		if r := f.running[id]; r != nil {
+			if slices.Equal(r.channels, channels) {
+				n++
+				continue
+			}
+			r.stop()
+			f.running[id] = nil
+		}
 		if len(channels) == 0 {
 			continue
 		}
-		n++
-		set.wg.Add(1)
+		ctx, cancel := context.WithCancel(f.runCtx)
+		r := &shardRun{channels: channels, cancel: cancel, done: make(chan struct{})}
 		go func() {
-			defer set.wg.Done()
+			defer close(r.done)
 			f.runShard(ctx, id, channels)
 		}()
+		f.running[id] = r
+		n++
 	}
-	f.streams = set
 	f.shards.Store(int64(n))
 }
 
-// stopStreamsLocked closes the current shard connections and waits for them.
+// stopStreamsLocked closes every shard connection and waits for them.
 func (f *Feed) stopStreamsLocked() {
-	if f.streams == nil {
-		return
+	for id, r := range f.running {
+		if r != nil {
+			r.stop()
+			f.running[id] = nil
+		}
 	}
-	f.streams.cancel()
-	f.streams.wg.Wait()
-	f.streams = nil
 	f.shards.Store(0)
 }
 
 // partition splits the channels over shards deterministically: an instrument
-// (its ticker and its quote channel) always lands on the shard its name hashes to, so the split does not depend on
-// listing order. The spot index channels ride on shard 0.
+// (its ticker and its quote channel) always lands on the shard its name hashes
+// to, so the split does not depend on listing order. The spot index channels ride on shard 0.
 func partition(names, currencies []string, shards int) [][]string {
 	out := make([][]string, max(shards, 1))
 	for _, n := range names {
