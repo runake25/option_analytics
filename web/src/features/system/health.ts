@@ -97,10 +97,11 @@ export const WRITE_ERROR_SHARE = { lifetimeWatch: 0.01 };
 export const HANDLING_P99_SHARE = { watch: 0.05, degraded: 0.25 };
 
 /**
- * Exchange to store, 95th percentile (Deribit's timestamp to our store; includes clock skew). Live readings are
- * ~50 ms. Above 1 s updates queue before they land; from 3 s the data-age check will start to feel it.
+ * Exchange to store, 95th percentile (Deribit's timestamp to our store; includes clock skew). Deribit stamps ticker
+ * and quote messages with the time of the book event, not the send time, and its own publish delay already puts the
+ * 95th at ~1.2-1.4 s measured from a host 17 ms away. Watch from 3 s, Degraded from 10 s.
  */
-export const FRESHNESS_P95_US = { watch: 1_000_000, degraded: 3_000_000 };
+export const FRESHNESS_P95_US = { watch: 3_000_000, degraded: 10_000_000 };
 
 /** Go runtime. GC share of CPU since start: Watch from 5%, Degraded from 15%. Goroutines: Watch above 200, Degraded above 1,000 (a leak). */
 export const GC_CPU_SHARE = { watch: 0.05, degraded: 0.15 };
@@ -205,7 +206,7 @@ const ABOUT = {
   redis: 'Redis relays each batch to the WebSocket servers and keeps a warm copy for restarts. A fallback is a batch whose Redis write failed and went straight to this server’s browsers instead, so you still got it. Only fallbacks while this page has been watching count: Watch for any, Degraded from 10% of batches.',
   writes: 'Snapshots written to TimescaleDB for the price and IV history charts, once a minute. Only errors while this page has been watching count: Degraded for any (each is a missing minute of history). Errors from before it opened are listed and raise no tier, unless they are 1% or more of all writes since start (Watch) before a second reading arrives.',
   handling: 'Time to process one stream message, 99th percentile, against the publish interval (about 100 ms): Healthy below 5% of it, Watch below 25%, Degraded from there; the thresholds shown on the check follow the interval the server reports.',
-  freshness: 'Deribit’s timestamp to our store, 95th percentile (includes clock skew). Healthy below 1 s, Watch below 3 s, Degraded from 3 s.',
+  freshness: 'Deribit’s timestamp to our store, 95th percentile (includes clock skew). Deribit stamps each update with the time of the book event, so its own publish delay is part of this: about 1.2 s at the 95th is normal. Healthy below 3 s, Watch below 10 s, Degraded from 10 s.',
   runtime: 'Go service health: share of CPU spent on garbage collection since start (Watch from 5%, Degraded from 15%) and goroutine count (Watch above 200, Degraded above 1,000, a likely leak).',
   fits: 'The Bates model the server refits every 15 s; rich and cheap flags across the site come from it. Watch if a fit is older than 10 minutes, Degraded if it cannot be read. Details on the Volatility page.',
 };
@@ -393,7 +394,7 @@ function serverChecks(m: Metrics, h: Sample[]): Check[] {
 
   // Exchange to store, 95th (supporting)
   {
-    const base = { id: 'freshness' as const, label: 'Exchange to store, 95th', critical: false, rule: 'Watch ≥ 1 s, Degraded ≥ 3 s', about: ABOUT.freshness };
+    const base = { id: 'freshness' as const, label: 'Exchange to store, 95th', critical: false, rule: 'Watch ≥ 3 s, Degraded ≥ 10 s', about: ABOUT.freshness };
     const p95 = m.data_freshness.p95_us;
     if (!m.data_freshness.count) out.push({ ...base, tier: 'unknown', value: '—', note: 'No samples yet' });
     else {

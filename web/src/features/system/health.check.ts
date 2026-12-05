@@ -169,5 +169,14 @@ const every = (r: ReturnType<typeof assessHealth>) => [...r.critical, ...r.suppo
   ok(slow.tier === 'watch', `no error but reading 22 s old -> watch (got ${slow.tier})`);
 }
 
+// 6. exchange-to-store bands: Deribit's own publish delay (~1.2 s at the 95th, measured) is healthy
+{
+  const at = (p95: number) => find(assessHealth(input(hist((m) => { m.data_freshness = { p50_us: 500_000, p95_us: p95, p99_us: p95, count: 5000 }; }))).supporting, 'freshness')?.tier;
+  ok(at(1_200_000) === 'ok', `measured live p95 1.2 s -> ok (got ${at(1_200_000)})`);
+  ok(at(2_999_000) === 'ok', `p95 just under 3 s -> ok (got ${at(2_999_000)})`);
+  ok(at(3_000_000) === 'watch', `p95 3 s -> watch (got ${at(3_000_000)})`);
+  ok(at(10_000_000) === 'degraded', `p95 10 s -> degraded (got ${at(10_000_000)})`);
+}
+
 console.log(`${passes} passed, ${failures} failed`);
 if (failures) throw new Error(`${failures} check(s) failed`);
