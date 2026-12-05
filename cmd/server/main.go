@@ -5,23 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"math"
 	"net/http"
 	"net/http/pprof"
 	"os"
 	"os/signal"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/gorilla/mux"
-	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
 	"crypto-options-analytics/internal/api"
-	"crypto-options-analytics/internal/cache"
-	"crypto-options-analytics/internal/compute"
 	"crypto-options-analytics/internal/database"
 	"crypto-options-analytics/internal/feed"
 	"crypto-options-analytics/internal/live"
@@ -34,6 +31,9 @@ import (
 
 var serverStartTime = time.Now()
 
+// restCacheTTL bounds how often an identical REST response is re-encoded.
+const restCacheTTL = time.Second
+
 func main() {
 	if err := logger.Init(os.Getenv("ENV") != "production"); err != nil {
 		log.Fatalf("logger: %v", err)
@@ -45,20 +45,25 @@ func main() {
 
 	cfg := feed.Config{
 		Currencies:        envList("CURRENCIES", "BTC,ETH"),
-		ExpiryMonths:      envInt("EXPIRY_MONTHS", 6),
-		MaxStrikeDistance: envFloat("MAX_STRIKE_DISTANCE", 0.4),
-		PollInterval:      envDuration("POLL_INTERVAL", 10*time.Second),
-		UniverseRefresh:   envDuration("UNIVERSE_REFRESH", time.Hour),
+		ExpiryMonths:      envInt("EXPIRY_MONTHS", 0),
+		MaxStrikeDistance: envFloat("MAX_STRIKE_DISTANCE", 0),
+		UniverseRefresh:   envDuration("UNIVERSE_REFRESH", 10*time.Minute),
+		Shards:            envInt("FEED_SHARDS", 4),
+		// A relay can sit in the path to inject failures (see tools/chaos).
+		WSURL: os.Getenv("DERIBIT_WS_URL"),
 	}
-	publishInterval := envDuration("PUBLISH_INTERVAL", time.Second)
+	// The minimum gap between batches: a batch goes out as soon as there are changes.
+	publishInterval := envDuration("PUBLISH_INTERVAL", 25*time.Millisecond)
 	persistInterval := envDuration("PERSIST_INTERVAL", time.Minute)
 	logger.Log.Info("Starting Crypto Options Analytics Platform",
 		zap.Strings("currencies", cfg.Currencies),
-		zap.Duration("poll_interval", cfg.PollInterval),
+		zap.Int("feed_shards", cfg.Shards),
 		zap.Duration("publish_interval", publishInterval),
 		zap.Duration("persist_interval", persistInterval))
 
-	// --- Optional dependencies -------------------------------------------------
+	// --- Optional dependency --------------------------------------------------
+	// Only history depends on it. A database that is down at start is reached
+	// later by the pool on its own; only a missing URL disables history.
 	timescaleDB, err := database.NewTimescaleDB()
 	if err != nil {
 		logger.Log.Warn("TimescaleDB unavailable, history disabled", zap.Error(err))
@@ -67,53 +72,26 @@ func main() {
 		defer timescaleDB.Close()
 	}
 
-	redisClient, err := cache.NewCircuitBreakerRedisClient()
-	var rdb *redis.Client
-	var redisRaw *cache.RedisClient
-	var historyCache api.RedisGetter
-	if err != nil {
-		logger.Log.Warn("Redis unavailable, broadcasting in-process only", zap.Error(err))
-		redisClient = nil
-	} else {
-		defer redisClient.Close()
-		redisRaw = redisClient.RedisClient
-		rdb = redisRaw.GetClient()
-		historyCache = redisClient
-	}
-
-	// --- Live pipeline: Deribit -> store -> publisher -> Redis Pub/Sub -> /ws ---
+	// --- Live pipeline: Deribit -> store -> publisher -> /ws hub ---
 	store := state.New()
-	if rdb != nil {
-		loadCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		if opts, err := live.LoadLatest(loadCtx, rdb); err != nil {
-			logger.Log.Warn("Could not warm-start from Redis", zap.Error(err))
-		} else if n := store.Seed(opts); n > 0 {
-			logger.Log.Info("Warm-started from Redis", zap.Int("options", n))
-		}
-		cancel()
-	}
 
 	latencyTracker := metrics.NewLatencyTracker(10000)
 	freshnessTracker := metrics.NewFreshnessTracker(5000)
 	deribitFeed := feed.New(cfg, store, latencyTracker, freshnessTracker)
-	for attempt := 1; ; attempt++ {
-		if err := deribitFeed.LoadUniverse(); err == nil {
-			break
-		} else if attempt >= 10 || ctx.Err() != nil {
-			log.Fatalf("could not load instruments from Deribit: %v", err)
-		} else {
-			logger.Log.Warn("Instrument load failed, retrying", zap.Int("attempt", attempt), zap.Error(err))
-			time.Sleep(time.Duration(attempt) * 2 * time.Second)
-		}
+	// One attempt up front so the first clients get a full chain. If Deribit is
+	// unreachable the service starts anyway: Run keeps retrying, readiness stays
+	// 503 until data flows, and HTTP serves throughout.
+	if err := deribitFeed.LoadUniverse(); err != nil {
+		logger.Log.Warn("Deribit unreachable at start, serving while the feed retries", zap.Error(err))
 	}
 	go deribitFeed.Run(ctx)
 
-	wsServer := websocket.NewWSServer(redisRaw)
+	wsServer := websocket.NewWSServer()
 	wsServer.SetOptionCache(store)
 	wsServer.Start()
 	defer wsServer.Stop()
 
-	publisher := live.NewPublisher(store, rdb, wsServer.Broadcast, publishInterval)
+	publisher := live.NewPublisher(store, wsServer.Broadcast, publishInterval)
 	go publisher.Run(ctx)
 
 	var persistenceWorker *database.PersistenceWorker
@@ -124,17 +102,14 @@ func main() {
 	}
 
 	// --- Bates model calibration (background, never blocks the live path) -------
-	calibrator := model.NewCalibrator(store, []string{"BTC", "ETH"}, envDuration("MODEL_INTERVAL", time.Minute))
+	calibrator := model.NewCalibrator(store, []string{"BTC", "ETH"}, envDuration("MODEL_INTERVAL", 15*time.Second))
 	go calibrator.Run(ctx)
 
 	// --- HTTP ------------------------------------------------------------------
 	router := mux.NewRouter()
-	ivManager := compute.NewIVSurfaceManager()
 	router.HandleFunc("/api/options", api.GetOptionsHandler(store)).Methods("GET")
 	router.HandleFunc("/api/index-prices", api.GetIndexPricesHandler(store)).Methods("GET")
-	router.HandleFunc("/api/iv-surface/{underlying}", api.GetIVSurfaceHandler(ivManager, store)).Methods("GET")
 	router.HandleFunc("/api/model/{underlying}", api.GetModelHandler(calibrator)).Methods("GET")
-	router.HandleFunc("/api/debug/iv-surface-stats", api.GetIVSurfaceStatsHandler(ivManager)).Methods("GET")
 
 	var pwMetrics api.PersistenceWorkerMetrics
 	if persistenceWorker != nil {
@@ -148,53 +123,49 @@ func main() {
 			"ws_resyncs": wsServer.Resyncs(),
 		}
 	}
-	router.HandleFunc("/api/metrics", api.GetMetricsHandler(metrics.NewRuntimeMonitor(), latencyTracker, pipeline, pwMetrics, deribitFeed, serverStartTime)).Methods("GET")
+	router.HandleFunc("/api/metrics", api.GetMetricsHandler(metrics.NewRuntimeMonitor(), latencyTracker, freshnessTracker, pipeline, pwMetrics, serverStartTime)).Methods("GET")
 
 	if timescaleDB != nil {
-		router.HandleFunc("/api/history/{instrument_name}", api.GetHistoricalDataHandler(timescaleDB.Pool, historyCache)).Methods("GET")
-		router.HandleFunc("/api/db/stats", func(w http.ResponseWriter, r *http.Request) {
-			writeJSON(w, http.StatusOK, timescaleDB.GetPoolStats())
-		}).Methods("GET")
+		router.HandleFunc("/api/history/{instrument_name}", api.GetHistoricalDataHandler(timescaleDB.Pool)).Methods("GET")
 	}
 
-	// Liveness: the process is up and its dependencies answer.
+	// Liveness: the process is up and can serve. It never depends on an
+	// optional component, so a database outage cannot get the backend restarted.
 	router.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
-		checks, ok := dependencyChecks(r.Context(), redisClient, timescaleDB)
-		status := http.StatusOK
-		if !ok {
-			status = http.StatusServiceUnavailable
-		}
-		writeJSON(w, status, map[string]any{"status": map[bool]string{true: "ok", false: "unhealthy"}[ok], "checks": checks})
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	}).Methods("GET", "HEAD")
 
-	// Readiness: additionally require fresh market data.
+	// Readiness: fresh Deribit data is flowing. TimescaleDB is reported but
+	// optional (history disappears without it, live data does not).
 	router.HandleFunc("/health/ready", func(w http.ResponseWriter, r *http.Request) {
-		checks, ok := dependencyChecks(r.Context(), redisClient, timescaleDB)
 		feedStatus := deribitFeed.Status()
 		age, _ := feedStatus["data_age_seconds"].(float64)
 		fresh := deribitFeed.Connected() && age >= 0 && age < 30
-		checks["deribit"] = map[bool]string{true: "healthy", false: "stale or disconnected"}[fresh]
+		pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		checks := map[string]string{"deribit": map[bool]string{true: "healthy", false: "stale or disconnected"}[fresh]}
+		switch {
+		case timescaleDB == nil:
+			checks["timescaledb"] = "not configured"
+		case timescaleDB.Pool.Ping(pingCtx) != nil:
+			checks["timescaledb"] = "down"
+		default:
+			checks["timescaledb"] = "ok"
+		}
 		status := http.StatusOK
-		if !ok || !fresh {
+		if !fresh {
 			status = http.StatusServiceUnavailable
 		}
-		writeJSON(w, status, map[string]any{"ready": ok && fresh, "checks": checks, "feed": feedStatus})
+		writeJSON(w, status, map[string]any{"ready": fresh, "checks": checks, "feed": feedStatus})
 	}).Methods("GET", "HEAD")
-
-	router.HandleFunc("/api/debug/info", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"goroutines":        runtime.NumGoroutine(),
-			"websocket_clients": wsServer.GetClientCount(),
-			"feed":              deribitFeed.Status(),
-		})
-	}).Methods("GET")
 
 	router.HandleFunc("/ws", wsServer.HandleWebSocket)
 
-	// Live data changes once per publish interval, so caching responses for that
-	// long serves identical bytes while bounding work under load.
-	router.Use(api.CacheMiddleware(api.NewResponseCache(publishInterval)))
-	router.Use(api.CORSMiddleware)
+	// Live data changes every publish interval, but a full /api/options is ~760 KB
+	// to encode, so REST responses are cached for a fixed second.
+	router.Use(api.CacheMiddleware(api.NewResponseCache(restCacheTTL)))
+	// CORS wraps the whole router rather than router.Use: mux runs Use middleware only for a matched
+	// route, and every route is GET-only, so a preflight OPTIONS would get 405 without CORS headers.
 
 	if os.Getenv("ENABLE_PPROF") == "true" {
 		logger.Log.Warn("pprof enabled on /debug/pprof/ — do not expose publicly")
@@ -204,7 +175,7 @@ func main() {
 		router.PathPrefix("/debug/pprof/").HandlerFunc(pprof.Index)
 	}
 
-	httpServer := &http.Server{Addr: ":8080", Handler: router, ReadHeaderTimeout: 10 * time.Second}
+	httpServer := &http.Server{Addr: envOr("HTTP_ADDR", ":8080"), Handler: api.CORSMiddleware(router), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		logger.Log.Info("HTTP server listening", zap.String("addr", httpServer.Addr))
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -217,27 +188,6 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = httpServer.Shutdown(shutdownCtx)
-}
-
-func dependencyChecks(ctx context.Context, rc *cache.CircuitBreakerRedisClient, db *database.TimescaleDB) (map[string]string, bool) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	checks, ok := map[string]string{}, true
-	if rc != nil {
-		if err := rc.Ping(ctx); err != nil {
-			checks["redis"], ok = "unhealthy", false
-		} else {
-			checks["redis"] = "ok"
-		}
-	}
-	if db != nil {
-		if err := db.Pool.Ping(ctx); err != nil {
-			checks["timescaledb"], ok = "unhealthy", false
-		} else {
-			checks["timescaledb"] = "ok"
-		}
-	}
-	return checks, ok
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -264,7 +214,7 @@ func envInt(key string, def int) int {
 }
 
 func envFloat(key string, def float64) float64 {
-	if v, err := strconv.ParseFloat(os.Getenv(key), 64); err == nil {
+	if v, err := strconv.ParseFloat(os.Getenv(key), 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
 		return v
 	}
 	return def

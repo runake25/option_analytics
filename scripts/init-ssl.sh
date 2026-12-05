@@ -125,7 +125,7 @@ else
     echo ""
     echo "Common issues:"
     echo "   1. DNS not propagated yet (wait 10-30 minutes)"
-    echo "   2. Port 80 not accessible (check EC2 security group)"
+    echo "   2. Port 80 not accessible (check the firewall)"
     echo "   3. Domain doesn't point to this server"
     echo ""
     if [ -f nginx/nginx.conf.backup ]; then

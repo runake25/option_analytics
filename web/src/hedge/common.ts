@@ -25,8 +25,13 @@ export function execPrice(o: OptionData, side: 1 | -1): ExecQuote {
   return book !== null ? { price: book, fromBook: true } : { price: o.mark_price_usd, fromBook: false };
 }
 
+/** The smallest order size for an underlying. */
+export function minQty(underlying: string): number {
+  return MIN_QTY[underlying] ?? 0.1;
+}
+
 export function roundQty(q: number, underlying: string, mode: 'nearest' | 'up' = 'nearest'): number {
-  const min = MIN_QTY[underlying] ?? 0.1;
+  const min = minQty(underlying);
   const steps = mode === 'up' ? Math.ceil(q / min - 1e-9) : Math.round(q / min);
   return +(Math.max(0, steps) * min).toFixed(6);
 }
@@ -71,7 +76,8 @@ export function fmtNum(n: number): string {
 }
 
 export function fmtUsd(n: number): string {
-  return `${n >= 0 ? '+' : '-'}$${fmtNum(Math.abs(n))}`;
+  const rounded = Math.round(Math.abs(n));
+  return `${n < 0 && rounded > 0 ? '-' : '+'}$${rounded.toLocaleString('en-US')}`;
 }
 
 export function fmtDelta(d: number): string {

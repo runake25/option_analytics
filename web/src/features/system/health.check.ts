@@ -20,13 +20,13 @@ const NOW = 1_800_000_000_000;
 function reading(uptime: number, patch: (m: Metrics) => void = () => {}): Metrics {
   const m: Metrics = {
     go_runtime: { num_goroutine: 26, gc_pause_ms: 0.08, num_gc: 8000, heap_alloc: 2.7e7, heap_inuse: 3e7, alloc_rate_mb_sec: 1.6, gc_cpu_fraction: 0.0002 },
-    latency: { p50_us: 78, p95_us: 746, p99_us: 1379, count: 10000, throughput_per_sec: 3.8 },
+    latency: { p50_us: 78, p95_us: 746, p99_us: 1379, count: 10000, throughput_per_sec: 1800 },
     data_freshness: { p50_us: 41000, p95_us: 47000, p99_us: 54000, count: 5000 },
     persistence_worker: { snapshots_written: uptime * 16, errors_count: 0 },
     pipeline: {
       clients: 3,
-      feed: { connected: true, channels: 4, messages: uptime * 4, reconnects: 3, tracked: 928, priced: 928, data_age_seconds: 0.4, poll_interval_s: 10, last_poll_ms: 100 },
-      publisher: { interval_ms: 1000, batches: uptime, last_seq: uptime, options_sent: uptime * 175, bytes_published: uptime * 75000, redis_fallbacks: 12, redis_configured: true },
+      feed: { connected: true, channels: 2200, shards: 4, messages: uptime * 1800, reconnects: 3, tracked: 2200, priced: 2200, data_age_seconds: 0.4 },
+      publisher: { interval_ms: 100, batches: uptime * 10, last_seq: uptime * 10, options_sent: uptime * 1800, bytes_published: uptime * 150000 },
     },
     uptime_seconds: uptime,
   };
@@ -60,9 +60,8 @@ const every = (r: ReturnType<typeof assessHealth>) => [...r.critical, ...r.suppo
 {
   const r = assessHealth(input(hist()));
   ok(r.tier === 'ok', `all healthy -> ok (got ${r.tier}: ${every(r).filter((c) => c.tier !== 'ok').map((c) => c.id + '=' + c.tier).join(',')})`);
-  ok(/Live data is flowing: 0\.4 s old, all 928 contracts priced/.test(r.sentence), `healthy sentence: ${r.sentence}`);
-  ok(r.counts.ok === 12, `12 healthy checks (got ${r.counts.ok})`);
-  ok(find(r.supporting, 'redis')?.tier === 'ok', 'historical Redis fallbacks alone stay healthy');
+  ok(/Live data is flowing: 0\.4 s old, all 2,200 contracts priced/.test(r.sentence), `healthy sentence: ${r.sentence}`);
+  ok(r.counts.ok === 11, `11 healthy checks (got ${r.counts.ok})`);
 }
 
 // 2. one critical Down while everything else healthy -> Down (never averaged away)
@@ -73,10 +72,14 @@ const every = (r: ReturnType<typeof assessHealth>) => [...r.critical, ...r.suppo
   ok(/disconnected/.test(r.sentence), `down sentence names the cause: ${r.sentence}`);
   const age = assessHealth(input(hist((m) => (m.pipeline!.feed.data_age_seconds = 45))));
   ok(age.tier === 'down', `data age 45 s -> down (got ${age.tier})`);
-  const watchAge = assessHealth(input(hist((m) => (m.pipeline!.feed.data_age_seconds = 5))));
-  ok(watchAge.tier === 'watch', `data age 5 s -> watch (got ${watchAge.tier})`);
-  const degAge = assessHealth(input(hist((m) => (m.pipeline!.feed.data_age_seconds = 12))));
-  ok(degAge.tier === 'degraded', `data age 12 s -> degraded (got ${degAge.tier})`);
+  // Data-age bands for a stream that normally delivers within a second: ok < 2 s, watch < 5 s, degraded < 30 s, down from 30 s.
+  const tierAt = (s: number) => assessHealth(input(hist((m) => (m.pipeline!.feed.data_age_seconds = s)))).tier;
+  ok(tierAt(1.9) === 'ok', `data age 1.9 s -> ok (got ${tierAt(1.9)})`);
+  ok(tierAt(2) === 'watch', `data age 2 s -> watch (got ${tierAt(2)})`);
+  ok(tierAt(4.9) === 'watch', `data age 4.9 s -> watch (got ${tierAt(4.9)})`);
+  ok(tierAt(5) === 'degraded', `data age 5 s -> degraded (got ${tierAt(5)})`);
+  ok(tierAt(29.9) === 'degraded', `data age 29.9 s -> degraded (got ${tierAt(29.9)})`);
+  ok(tierAt(30) === 'down', `data age 30 s -> down (got ${tierAt(30)})`);
   const offline = assessHealth(input(hist(), { tab: { status: 'offline', gaps: 0 } }));
   ok(offline.tier === 'down', `tab offline -> down (got ${offline.tier})`);
   const polling = assessHealth(input(hist(), { tab: { status: 'polling', gaps: 0 } }));
@@ -84,7 +87,7 @@ const every = (r: ReturnType<typeof assessHealth>) => [...r.critical, ...r.suppo
   const none = assessHealth(input(hist((m) => (m.pipeline!.feed.priced = 0))));
   ok(none.tier === 'down', `no contracts priced -> down (got ${none.tier})`);
   // Publisher stall: batches frozen over the last readings while feed messages keep growing.
-  const stall = assessHealth(input(hist(() => {}, (m, k) => k >= 9 && (m.pipeline!.publisher.batches = 50_045))));
+  const stall = assessHealth(input(hist(() => {}, (m, k) => k >= 9 && (m.pipeline!.publisher.batches = 500_450))));
   ok(stall.tier === 'down' && find(stall.critical, 'publisher')?.tier === 'down', `publisher stalled -> down (got ${stall.tier})`);
   // Down beats a pile of supporting problems, and supporting problems do not soften it.
   const mixed = assessHealth(
@@ -100,28 +103,39 @@ const every = (r: ReturnType<typeof assessHealth>) => [...r.critical, ...r.suppo
 
 // 3. non-critical only -> Watch / Degraded, never Down
 {
-  const fb = assessHealth(input(hist(() => {}, (m, k) => (m.pipeline!.publisher.redis_fallbacks = 12 + (k >= 10 ? 2 : 0)))));
-  ok(fb.tier === 'watch' && find(fb.supporting, 'redis')?.tier === 'watch', `a few new Redis fallbacks -> watch (got ${fb.tier})`);
-  ok(/^Live data is flowing \(/.test(fb.sentence) && /Redis/.test(fb.sentence), `watch sentence: ${fb.sentence}`);
-  const fbMany = assessHealth(input(hist(() => {}, (m, k) => (m.pipeline!.publisher.redis_fallbacks = 12 + k * 3))));
-  ok(fbMany.tier === 'degraded', `Redis fallbacks on most batches -> degraded (got ${fbMany.tier})`);
+  const slowStore = assessHealth(input(hist(() => {}, (m) => (m.data_freshness.p95_us = 4_000_000))));
+  ok(slowStore.tier === 'watch' && find(slowStore.supporting, 'freshness')?.tier === 'watch', `exchange-to-store p95 of 4 s -> watch (got ${slowStore.tier})`);
+  ok(/^Live data is flowing \(/.test(slowStore.sentence), `watch sentence: ${slowStore.sentence}`);
+  const slower = assessHealth(input(hist(() => {}, (m) => (m.data_freshness.p95_us = 12_000_000))));
+  ok(slower.tier === 'degraded', `exchange-to-store p95 of 12 s -> degraded (got ${slower.tier})`);
   const writes = assessHealth(input(hist(() => {}, (m, k) => (m.persistence_worker!.errors_count = k))));
   ok(writes.tier === 'degraded', `new history write errors -> degraded (got ${writes.tier})`);
   const oldWrites = assessHealth(input(hist(() => {}, (m) => (m.persistence_worker!.errors_count = 4))));
-  ok(oldWrites.tier === 'ok' && find(oldWrites.supporting, 'writes')?.tier === 'ok', `only earlier history write errors -> healthy, like Redis (got ${oldWrites.tier})`);
+  ok(oldWrites.tier === 'ok' && find(oldWrites.supporting, 'writes')?.tier === 'ok', `only earlier history write errors -> healthy (got ${oldWrites.tier})`);
   const oneOld = assessHealth(input(hist().slice(-1).map((x) => ({ ...x, m: { ...x.m, persistence_worker: { snapshots_written: 1, errors_count: 4 } } }))));
   ok(find(oneOld.supporting, 'writes')?.tier === 'ok', `single reading, 4 errors in ~833 attempts -> healthy (got ${find(oneOld.supporting, 'writes')?.tier})`);
   const oneBad = assessHealth(input(hist().slice(-1).map((x) => ({ ...x, m: { ...x.m, persistence_worker: { snapshots_written: 1, errors_count: 40 } } }))));
   ok(find(oneBad.supporting, 'writes')?.tier === 'watch', `single reading, 40 errors in ~833 attempts -> watch (got ${find(oneBad.supporting, 'writes')?.tier})`);
   const slow = assessHealth(input(hist((m) => (m.latency.p99_us = 400_000))));
   ok(slow.tier === 'degraded', `p99 handling 400 ms -> degraded (got ${slow.tier})`);
+  // Handling is judged against the 100 ms publish tick: 5% = 5 ms, 25% = 25 ms.
+  const handlingAt = (us: number) => find(assessHealth(input(hist((m) => (m.latency.p99_us = us)))).supporting, 'handling')?.tier;
+  ok(handlingAt(4_900) === 'ok' && handlingAt(5_000) === 'watch' && handlingAt(25_000) === 'degraded', 'handling bands scale with the 100 ms tick');
   const gc = assessHealth(input(hist((m) => (m.go_runtime.gc_cpu_fraction = 0.07))));
   ok(gc.tier === 'watch', `GC 7% -> watch (got ${gc.tier})`);
   const stale = assessHealth(input(hist(), { fits: [{ ...FITS[0], fittedAt: NOW - 20 * 60_000 }, FITS[1]] }));
   ok(stale.tier === 'watch', `stale fit -> watch (got ${stale.tier})`);
   // A supporting check that somehow reads Down is capped at Degraded.
-  const capped = overallTier([{ id: 'redis', label: 'Redis', critical: false, tier: 'down', value: '', rule: '', about: '' }]);
+  const capped = overallTier([{ id: 'freshness', label: 'Exchange to store, 95th', critical: false, tier: 'down', value: '', rule: '', about: '' }]);
   ok(capped === 'degraded', `supporting down is capped at degraded (got ${capped})`);
+}
+
+// 3b. feed status contract: shards replaces the REST poll fields; older servers omit shards
+{
+  const r = assessHealth(input(hist()));
+  ok(/4 connections, 2,200 channels/.test(find(r.critical, 'stream')?.note ?? ''), `stream note counts connections: ${find(r.critical, 'stream')?.note}`);
+  const old = assessHealth(input(hist((m) => delete m.pipeline!.feed.shards)));
+  ok(old.tier === 'ok' && !/connection/.test(find(old.critical, 'stream')?.note ?? ''), 'a server without shards still reads healthy');
 }
 
 // 4. unknown / loading
@@ -152,6 +166,15 @@ const every = (r: ReturnType<typeof assessHealth>) => [...r.critical, ...r.suppo
   ok(find(long.critical, 'stream')?.tier === 'unknown', 'server checks become unknown when the reading is too old');
   const slow = assessHealth(input(h, { fetchedAt: NOW - 22_000 }));
   ok(slow.tier === 'watch', `no error but reading 22 s old -> watch (got ${slow.tier})`);
+}
+
+// 6. exchange-to-store bands: Deribit's own publish delay (~1.2 s at the 95th, measured) is healthy
+{
+  const at = (p95: number) => find(assessHealth(input(hist((m) => { m.data_freshness = { p50_us: 500_000, p95_us: p95, p99_us: p95, count: 5000 }; }))).supporting, 'freshness')?.tier;
+  ok(at(1_200_000) === 'ok', `measured live p95 1.2 s -> ok (got ${at(1_200_000)})`);
+  ok(at(2_999_000) === 'ok', `p95 just under 3 s -> ok (got ${at(2_999_000)})`);
+  ok(at(3_000_000) === 'watch', `p95 3 s -> watch (got ${at(3_000_000)})`);
+  ok(at(10_000_000) === 'degraded', `p95 10 s -> degraded (got ${at(10_000_000)})`);
 }
 
 console.log(`${passes} passed, ${failures} failed`);

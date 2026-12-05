@@ -51,7 +51,7 @@ type GetIndexPriceResponse struct {
 }
 
 // FetchInstruments fetches all instruments for a given currency and kind
-// ✅ UPDATED: Now uses GetBookSummaryByCurrency which includes volume data
+// It uses GetBookSummaryByCurrency, which includes volume data.
 // This replaces the old get_instruments API call
 func FetchInstruments(currency string, kind string) ([]Instrument, error) {
 	// Use book_summary API which includes volume data
@@ -150,8 +150,12 @@ func parseInstrumentName(name string) InstrumentParts {
 	return parts
 }
 
-// FilterByExpiration filters instruments expiring within the specified months from now
+// FilterByExpiration filters instruments expiring within the specified months
+// from now. months <= 0 means no limit.
 func FilterByExpiration(instruments []Instrument, months int) []Instrument {
+	if months <= 0 {
+		return instruments
+	}
 	now := time.Now()
 	maxExpiry := now.AddDate(0, months, 0).Unix() * 1000 // Convert to milliseconds
 
@@ -195,10 +199,11 @@ func GetIndexPrice(currency string) (float64, error) {
 }
 
 // FilterByStrikeDistance filters instruments by strike distance from spot price
-// maxDistancePct: maximum distance as percentage (e.g., 0.5 = 50% from spot)
+// maxDistancePct: maximum distance as a fraction of spot (e.g., 0.5 = 50% from
+// spot); <= 0 means no limit.
 func FilterByStrikeDistance(instruments []Instrument, spotPrice float64, maxDistancePct float64) []Instrument {
-	if spotPrice <= 0 {
-		return instruments // Can't filter without spot price
+	if spotPrice <= 0 || maxDistancePct <= 0 {
+		return instruments // No limit, or can't filter without spot price
 	}
 
 	filtered := make([]Instrument, 0, len(instruments))
@@ -230,21 +235,17 @@ func GetInstrumentNames(instruments []Instrument) []string {
 // BookSummary represents book summary data with volume information
 // Reference: https://docs.deribit.com/#public-get_book_summary_by_currency
 type BookSummary struct {
-	InstrumentName  string  `json:"instrument_name"`
-	VolumeUSD       float64 `json:"volume_usd"`    // 24h trading volume in USD
-	OpenInterest    float64 `json:"open_interest"` // In BTC/ETH units
-	BidPrice        float64 `json:"bid_price"`
-	AskPrice        float64 `json:"ask_price"`
-	MarkPrice       float64 `json:"mark_price"`
-	MarkIV          float64 `json:"mark_iv"`
-	LastPrice       float64 `json:"last_price"`
-	Volume          float64 `json:"volume"` // 24h volume in contracts
-	UnderlyingPrice float64 `json:"underlying_price"`
-	// UnderlyingIndex is the future (or synthetic) the option is priced off.
-	UnderlyingIndex string `json:"underlying_index"`
-	// EstimatedDeliveryPrice is the spot index at the time of the snapshot.
-	EstimatedDeliveryPrice float64 `json:"estimated_delivery_price"`
-	CreationTimestamp      int64   `json:"creation_timestamp"`
+	InstrumentName    string  `json:"instrument_name"`
+	VolumeUSD         float64 `json:"volume_usd"`    // 24h trading volume in USD
+	OpenInterest      float64 `json:"open_interest"` // In BTC/ETH units
+	BidPrice          float64 `json:"bid_price"`
+	AskPrice          float64 `json:"ask_price"`
+	MarkPrice         float64 `json:"mark_price"`
+	MarkIV            float64 `json:"mark_iv"`
+	LastPrice         float64 `json:"last_price"`
+	Volume            float64 `json:"volume"` // 24h volume in contracts
+	UnderlyingPrice   float64 `json:"underlying_price"`
+	CreationTimestamp int64   `json:"creation_timestamp"`
 }
 
 // GetBookSummaryResponse represents the book summary API response

@@ -13,7 +13,6 @@ import { AddControls, QuoteTable, WatchStar } from '../chain/ContractParts';
 import { expiryDate, isCall, timeLeft } from '../chain/shared';
 import HistoryChart from './HistoryChart';
 import { SmileChart } from './SmileChart';
-import { useTopOfBook } from './useTopOfBook';
 
 function decode(raw: string | undefined): string {
   if (!raw) return '';
@@ -96,9 +95,9 @@ function Detail({ o }: { o: OptionData }) {
   const spread = spreadPct(o);
   const markAge = updatedAt ? Math.max(0, Math.round((now - updatedAt) / 1000)) : null;
   const stale = bookAge !== null && bookAge > BOOK_STALE_S;
-  const { top, failed } = useTopOfBook(o.instrument_name);
-  const sizeAge = top ? Math.max(0, Math.round((now - top.at) / 1000)) : null;
-  const sizeTip = `Contracts at Deribit's best bid and ask (1 contract = 1 ${o.underlying}), read from Deribit's public ticker every 5 seconds while this page is open. It can be a few seconds newer than the prices above, which come from the site's own feed.`;
+  // Sizes ride the same stream as the prices; 0, or absent from an older server, means that side is empty.
+  const sizes = useMemo(() => ({ bid: o.bid_size && o.bid_size > 0 ? o.bid_size : null, ask: o.ask_size && o.ask_size > 0 ? o.ask_size : null }), [o.bid_size, o.ask_size]);
+  const sizeTip = `Contracts at Deribit's best bid and ask (1 contract = 1 ${o.underlying}), from the same live stream as the prices above.`;
   return (
     <div className="flex h-full flex-col overflow-auto p-1.5">
       <div className="mb-1.5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-line bg-panel px-3 py-2">
@@ -125,17 +124,14 @@ function Detail({ o }: { o: OptionData }) {
         <div className="flex flex-col gap-1.5 lg:self-stretch">
           <Panel title="Live quote" actions={<span className="num text-[11px] text-muted">marks {markAge === null ? '—' : `${markAge}s`} ago</span>}>
             <div className="px-3 pt-1 pb-2">
-              <QuoteTable o={o} sizes={top ? { bid: top.bidSize, ask: top.askSize } : null} sizeTip={sizeTip} />
+              <QuoteTable o={o} sizes={sizes} sizeTip={sizeTip} />
               <div className="mt-2 grid grid-cols-3 gap-2">
                 <Stat label="Spread" value={spread === null ? '—' : pct(spread * 100)} tone={spread !== null && spread >= 0.05 ? 'text-warn' : undefined} hint="Ask minus bid as a share of the midpoint. Shown in amber from 5%." />
                 <Stat label="Open interest" value={`${oiText(o.open_interest ?? 0, o.underlying)} ${o.underlying}`} />
                 <Stat label="24h premium" value={moneyCompact(o.volume_usd ?? 0)} />
               </div>
-              <p className={`mt-2 truncate text-[11px] ${stale ? 'text-warn' : 'text-muted'}`} title="The order book refreshes about every 10 seconds; marks stream continuously.">
-                Bid/ask {bookAge === null ? '—' : bookAge < 2 ? 'just updated' : `${bookAge}s old`} · book refreshes every ~10 s
-              </p>
-              <p className={`truncate text-[11px] ${failed ? 'text-warn' : 'text-muted'}`} title={sizeTip}>
-                {failed && !top ? "Size: Deribit's ticker didn't answer; retrying every 5 s" : top ? `Size from Deribit's ticker, ${sizeAge}s old${failed ? ' (last try failed)' : ''}` : 'Size: asking Deribit…'}
+              <p className={`mt-2 truncate text-[11px] ${stale ? 'text-warn' : 'text-muted'}`} title="Time since any contract's bid or ask last changed on the live stream. Marks and sizes stream in the same updates.">
+                Bid/ask {bookAge === null ? '—' : bookAge < 2 ? 'just updated' : `${bookAge}s old`}
               </p>
             </div>
             <div className="border-t border-line px-3 py-2.5">

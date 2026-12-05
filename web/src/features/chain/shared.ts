@@ -21,18 +21,21 @@ export function contractTitle(o: OptionData): string {
   return `${o.underlying} ${int(o.strike)} ${isCall(o) ? 'Call' : 'Put'}`;
 }
 
+const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "27 Nov", spelled the same on every engine (ICU spells September "Sept" in en-GB). */
+const shortDate = (d: Date): string => `${d.getUTCDate()} ${MONTH_ABBR[d.getUTCMonth()]}`;
+
 /** "27 Nov 2026" from a Deribit code. */
 export function expiryDate(code: string): string {
   const d = parseExpiry(code);
-  return d ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : code;
+  return d ? `${shortDate(d)} ${d.getUTCFullYear()}` : code;
 }
 
 /** "27 Nov '26". */
 export function expiryShort(code: string): string {
   const d = parseExpiry(code);
   if (!d) return code;
-  const s = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-  return `${s} '${String(d.getUTCFullYear()).slice(2)}`;
+  return `${shortDate(d)} '${String(d.getUTCFullYear()).slice(2)}`;
 }
 
 /**
@@ -48,7 +51,7 @@ const compact1 = new Intl.NumberFormat('en-US', { notation: 'compact', minimumFr
 /** "$640", "$1.2K", "$12.0K", "$1.2M": one decimal on every K or M, or "—" when there is no volume figure. */
 export function volumeText(v: number | null | undefined): string {
   if (!hasVolume(v)) return '—';
-  return v < 1000 ? `$${Math.round(v)}` : `$${compact1.format(v)}`;
+  return Math.round(v) < 1000 ? `$${Math.round(v)}` : `$${compact1.format(Math.max(v, 1000))}`;
 }
 
 export function ivText(v: number | null | undefined): string {
@@ -84,7 +87,7 @@ export function nearTheMoney(rows: ChainRow[], forward: number, n = 10, count = 
   if (rows.length <= count) return rows;
   let best = 0;
   for (let i = 1; i < rows.length; i++) if (Math.abs(rows[i].strike - forward) < Math.abs(rows[best].strike - forward)) best = i;
-  const start = Math.max(0, Math.min(rows.length - count, best - Math.floor(count / 2)));
+  const start = Math.max(0, Math.min(rows.length - count, best - Math.floor((count - 1) / 2)));
   return rows.slice(start, start + count);
 }
 

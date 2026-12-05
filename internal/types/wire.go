@@ -5,8 +5,7 @@ import "math"
 // WireOption is the compact option payload sent to browsers over the WebSocket
 // (snapshot and batch messages). It carries only the fields the UI reads, with
 // the same JSON keys as OptionState so the frontend OptionData type is
-// unchanged. REST /api/options and the Redis options:latest hash keep the full
-// OptionState.
+// unchanged. REST /api/options keeps the full OptionState.
 type WireOption struct {
 	InstrumentName  string  `json:"instrument_name"`
 	Underlying      string  `json:"underlying"`
@@ -20,6 +19,8 @@ type WireOption struct {
 	MarkIV          float64 `json:"mark_iv"`
 	BidPrice        float64 `json:"bid_price"`
 	AskPrice        float64 `json:"ask_price"`
+	BidSize         float64 `json:"bid_size"`
+	AskSize         float64 `json:"ask_size"`
 	BidIV           float64 `json:"bid_iv"`
 	AskIV           float64 `json:"ask_iv"`
 	OpenInterest    float64 `json:"open_interest"`
@@ -61,6 +62,8 @@ func (o *OptionState) ToWire() WireOption {
 		MarkIV:          sig(o.MarkIV, 5),
 		BidPrice:        sig(o.BidPrice, 6),
 		AskPrice:        sig(o.AskPrice, 6),
+		BidSize:         sig(o.BidSize, 6),
+		AskSize:         sig(o.AskSize, 6),
 		BidIV:           sig(o.BidIV, 5),
 		AskIV:           sig(o.AskIV, 5),
 		OpenInterest:    o.OpenInterest,

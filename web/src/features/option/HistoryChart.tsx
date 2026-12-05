@@ -512,7 +512,7 @@ export default function HistoryChart({ name, tone, className }: { name: string; 
     <Panel title="History" actions={actions} className={cx('min-h-[380px]', className)} bodyClassName="flex flex-col">
       {body}
       <p className="px-3 pb-3 text-[11px] text-muted">
-        1-min samples for 4 h, hourly to 10 days · bid/ask not recorded · times UTC
+        1-min samples for 30 days, 15-min and hourly for a year · bid/ask not recorded · times UTC
         {!loading && missing.length > 0 && active && ` · none yet for ${missing.join(', ')}`}
       </p>
     </Panel>

@@ -165,24 +165,64 @@
   }
 }
 
-/* Quote cell pulse when a bid/ask actually changes: a short edge line shows direction. */
-@keyframes od-up {
-  from {
-    box-shadow: inset 0 2px 0 var(--pos);
-    background: color-mix(in oklab, var(--fg) 10%, transparent);
-  }
+/*
+ * Quote cell pulse when a bid/ask actually changes: a short edge line shows direction. Dozens of cells pulse at once
+ * while the market moves, so the effect is two overlays whose opacity and scale are animated (the compositor does that
+ * without restyling the page each frame) instead of animating box-shadow and background on the cell itself. The line
+ * thins to nothing as it fades, as the old inset shadow did. The -b classes repeat the animations under other names
+ * so a new pulse restarts without a forced reflow (see usePulse).
+ */
+:is(.tick-up, .tick-up-b, .tick-down, .tick-down-b)::before,
+:is(.tick-up, .tick-up-b, .tick-down, .tick-down-b)::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  opacity: 0;
 }
-@keyframes od-down {
-  from {
-    box-shadow: inset 0 -2px 0 var(--neg);
-    background: color-mix(in oklab, var(--fg) 10%, transparent);
-  }
+:is(.tick-up, .tick-up-b, .tick-down, .tick-down-b)::after {
+  inset: 0;
+  background: color-mix(in oklab, var(--fg) 10%, transparent);
 }
-.tick-up {
-  animation: od-up 0.9s ease-out;
+:is(.tick-up, .tick-up-b, .tick-down, .tick-down-b)::before {
+  inset-inline: 0;
+  height: 2px;
+  z-index: 1;
 }
-.tick-down {
-  animation: od-down 0.9s ease-out;
+:is(.tick-up, .tick-up-b)::before {
+  top: 0;
+  transform-origin: top;
+  background: var(--pos);
+}
+:is(.tick-down, .tick-down-b)::before {
+  bottom: 0;
+  transform-origin: bottom;
+  background: var(--neg);
+}
+:is(.tick-up, .tick-down)::after {
+  animation: od-wash-a 0.9s ease-out;
+}
+:is(.tick-up-b, .tick-down-b)::after {
+  animation: od-wash-b 0.9s ease-out;
+}
+:is(.tick-up, .tick-down)::before {
+  animation: od-line-a 0.9s ease-out;
+}
+:is(.tick-up-b, .tick-down-b)::before {
+  animation: od-line-b 0.9s ease-out;
+}
+@keyframes od-wash-a {
+  from { opacity: 1; }
+}
+@keyframes od-wash-b {
+  from { opacity: 1; }
+}
+@keyframes od-line-a {
+  from { opacity: 1; transform: scaleY(1); }
+  to { opacity: 0; transform: scaleY(0); }
+}
+@keyframes od-line-b {
+  from { opacity: 1; transform: scaleY(1); }
+  to { opacity: 0; transform: scaleY(0); }
 }
 
 /*

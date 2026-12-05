@@ -67,14 +67,17 @@ export function templateFor(order: CellKey[]): string {
  */
 export function usePulse(ref: RefObject<HTMLElement | null>, text: string, value: number) {
   const prev = useRef<{ text: string; value: number } | null>(null);
+  const odd = useRef(false);
   useLayoutEffect(() => {
     const p = prev.current;
     prev.current = { text, value };
     const el = ref.current;
     if (!p || !el || p.text === text || !p.value || !value) return;
-    el.classList.remove('tick-up', 'tick-down');
-    void el.offsetWidth;
-    el.classList.add(value > p.value ? 'tick-up' : 'tick-down');
+    // Consecutive pulses alternate between two identical animations (tick-up / tick-up-b), so the new one restarts
+    // from its first frame without a forced reflow to reset the old one.
+    odd.current = !odd.current;
+    el.classList.remove('tick-up', 'tick-up-b', 'tick-down', 'tick-down-b');
+    el.classList.add(`${value > p.value ? 'tick-up' : 'tick-down'}${odd.current ? '-b' : ''}`);
   });
 }
 

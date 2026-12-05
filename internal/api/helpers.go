@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"math"
 	"net/http"
 	"time"
 
@@ -53,12 +54,35 @@ func EstimateDataPoints(start, end time.Time, bucketInterval string) int {
 	return estimated
 }
 
+// WriteJSONError writes {"error": msg} with a JSON content type. Use it instead of http.Error, which
+// forces text/plain, and never put a driver error or raw caller input in a hand-built string.
+func WriteJSONError(w http.ResponseWriter, status int, msg string) {
+	body, _ := sonic.Marshal(map[string]string{"error": msg})
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	w.Write(body)
+}
+
+func finiteOrZero(p *float64) float64 {
+	if p == nil || math.IsNaN(*p) || math.IsInf(*p, 0) {
+		return 0
+	}
+	return *p
+}
+
+func finiteOrNil(p *float64) *float64 {
+	if p == nil || math.IsNaN(*p) || math.IsInf(*p, 0) {
+		return nil
+	}
+	return p
+}
+
 // WriteJSONResponse safely encodes JSON to buffer before sending
 // This prevents "headers already sent" errors
 func WriteJSONResponse(w http.ResponseWriter, statusCode int, data interface{}) error {
 	var buf bytes.Buffer
 	if err := sonic.ConfigDefault.NewEncoder(&buf).Encode(data); err != nil {
-		http.Error(w, `{"error":"failed to encode response"}`, http.StatusInternalServerError)
+		WriteJSONError(w, http.StatusInternalServerError, "failed to encode response")
 		return err
 	}
 
@@ -66,20 +90,4 @@ func WriteJSONResponse(w http.ResponseWriter, statusCode int, data interface{}) 
 	w.WriteHeader(statusCode)
 	w.Write(buf.Bytes())
 	return nil
-}
-
-// TruncationMetadata adds headers and response fields for truncated results
-type TruncationMetadata struct {
-	Truncated bool `json:"truncated,omitempty"`
-	MaxRows   int  `json:"max_rows,omitempty"`
-}
-
-// AddTruncationHeaders adds headers if results were truncated
-func AddTruncationHeaders(w http.ResponseWriter, dataLen, maxRows int) bool {
-	if dataLen >= maxRows {
-		w.Header().Set("X-Result-Truncated", "true")
-		w.Header().Set("X-Max-Rows", string(rune(maxRows)))
-		return true
-	}
-	return false
 }

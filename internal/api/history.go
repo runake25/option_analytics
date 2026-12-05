@@ -10,12 +10,12 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/bytedance/sonic"
 	"github.com/gorilla/mux"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// HistoricalDataPoint represents a single historical data point with z-scores
+// HistoricalDataPoint represents a single historical data point with z-scores.
+// Optional columns are pointers: nil (NULL, or not finite) is omitted, while a real 0 is sent as 0.
 type HistoricalDataPoint struct {
 	Time              time.Time `json:"time"`
 	MarkPrice         float64   `json:"mark_price"`
@@ -23,24 +23,18 @@ type HistoricalDataPoint struct {
 	MarkIV            float64   `json:"mark_iv"`
 	TheoreticalPrice  float64   `json:"theoretical_price,omitempty"` // Computed on-demand
 	PriceDeviation    float64   `json:"price_deviation,omitempty"`   // Computed on-demand
-	Delta             float64   `json:"delta,omitempty"`
-	Gamma             float64   `json:"gamma,omitempty"`
-	Vega              float64   `json:"vega,omitempty"`
-	Theta             float64   `json:"theta,omitempty"`
-	OpenInterest      float64   `json:"open_interest,omitempty"`
-	VolumeUSD         float64   `json:"volume_usd,omitempty"`
-	MarkPriceZ        float64   `json:"mark_price_z,omitempty"`
-	TheoreticalPriceZ float64   `json:"theoretical_price_z,omitempty"` // Z-score for theoretical
-	MarkIVZ           float64   `json:"mark_iv_z,omitempty"`
-	PriceDeviationZ   float64   `json:"price_deviation_z,omitempty"` // Z-score for deviation
-	DeltaZ            float64   `json:"delta_z,omitempty"`
-	OpenInterestZ     float64   `json:"open_interest_z,omitempty"`
-}
-
-// RedisGetter interface for cache operations (works with both RedisClient and CircuitBreakerRedisClient)
-type RedisGetter interface {
-	Get(ctx context.Context, key string) ([]byte, error)
-	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
+	Delta             *float64  `json:"delta,omitempty"`
+	Gamma             *float64  `json:"gamma,omitempty"`
+	Vega              *float64  `json:"vega,omitempty"`
+	Theta             *float64  `json:"theta,omitempty"`
+	OpenInterest      *float64  `json:"open_interest,omitempty"`
+	VolumeUSD         *float64  `json:"volume_usd,omitempty"`
+	MarkPriceZ        *float64  `json:"mark_price_z,omitempty"`
+	TheoreticalPriceZ *float64  `json:"theoretical_price_z,omitempty"` // Z-score for theoretical
+	MarkIVZ           *float64  `json:"mark_iv_z,omitempty"`
+	PriceDeviationZ   *float64  `json:"price_deviation_z,omitempty"` // Z-score for deviation
+	DeltaZ            *float64  `json:"delta_z,omitempty"`
+	OpenInterestZ     *float64  `json:"open_interest_z,omitempty"`
 }
 
 type historySource struct {
@@ -49,11 +43,6 @@ type historySource struct {
 	bucket   string        // SQL interval passed to time_bucket
 	step     time.Duration // the same bucket as a Duration, used for cache alignment and TTL
 }
-
-const (
-	historyMinCacheTTL = 10 * time.Second
-	historyMaxCacheTTL = 5 * time.Minute
-)
 
 // alignHistoryWindow floors start and end to the source's bucket size (on unix
 // seconds, so it is independent of the time zone the client used). Requests that
@@ -75,27 +64,8 @@ func floorToStep(t time.Time, step time.Duration) time.Time {
 	return time.Unix(u-r, 0).UTC()
 }
 
-// historyCacheKey identifies a response by instrument, timeframe and the
-// bucket-aligned window (not the calendar day), so a cached body always
-// describes the window that was asked for, to within one bucket.
-func historyCacheKey(instrument, timeframe string, alignedStart, alignedEnd time.Time) string {
-	return fmt.Sprintf("hist:%s:%s:%d:%d", instrument, timeframe, alignedStart.Unix(), alignedEnd.Unix())
-}
-
-// historyCacheTTL keeps a cached response for about one bucket, so short
-// timeframes stay near-live while long ones are cached cheaply.
-func historyCacheTTL(step time.Duration) time.Duration {
-	switch {
-	case step < historyMinCacheTTL:
-		return historyMinCacheTTL
-	case step > historyMaxCacheTTL:
-		return historyMaxCacheTTL
-	}
-	return step
-}
-
 // historySources maps each whitelisted timeframe to a relation whose retention covers it.
-// option_ticks keeps 4h, option_1min 4h, option_15min 3d, option_1hour 10d.
+// option_ticks keeps 2d, option_1min 30d, option_15min 365d, option_1hour 365d (scripts/02, 03).
 var historySources = map[string]historySource{
 	"15m": {"option_ticks", "time", "30 seconds", 30 * time.Second},
 	"1h":  {"option_ticks", "time", "1 minute", time.Minute},
@@ -105,8 +75,7 @@ var historySources = map[string]historySource{
 }
 
 // GetHistoricalDataHandler returns historical data for a specific instrument
-// OPTIMIZATION: Added Redis caching for 10x faster repeated queries
-func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.HandlerFunc {
+func GetHistoricalDataHandler(db *pgxpool.Pool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		vars := mux.Vars(r)
 		instrumentName := vars["instrument_name"]
@@ -141,6 +110,13 @@ func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.Ha
 		}
 		bucketInterval := src.bucket
 
+		// A name that cannot parse is a 400 decided locally, before any database work.
+		parsed, err := parser.GetParsedInstrument(instrumentName)
+		if err != nil {
+			WriteJSONError(w, http.StatusBadRequest, "invalid instrument name")
+			return
+		}
+
 		// Validate and parse time range
 		start, end, err := ValidateTimeRange(startTime, endTime)
 		if err != nil {
@@ -148,29 +124,11 @@ func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.Ha
 			return
 		}
 
-		// Align the window to the timeframe's bucket. The cache key, the query's
-		// start and the reported start_time/end_time all use this aligned window, so
-		// a cached body never describes a different window than the one requested.
+		// Align the window to the timeframe's bucket. The query's start and the
+		// reported start_time/end_time all use this aligned window.
 		// The query's end stays exact so the in-progress bucket is still returned.
 		alignedStart, alignedEnd := alignHistoryWindow(src.step, start, end)
 		start = alignedStart
-
-		// OPTIMIZATION #1: Check Redis cache first
-		// Cache key format: hist:{instrument}:{timeframe}:{start_unix}:{end_unix}
-		cacheKey := historyCacheKey(instrumentName, timeframe, alignedStart, alignedEnd)
-
-		// Try cache hit
-		if redisClient != nil {
-			ctx := r.Context()
-			if cached, err := redisClient.Get(ctx, cacheKey); err == nil && cached != nil {
-				// Cache HIT - return immediately
-				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set("X-Cache", "HIT")
-				w.Header().Set("X-Cache-Key", cacheKey)
-				w.Write(cached)
-				return
-			}
-		}
 
 		// Query database with shorter timeout for better failure detection
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
@@ -248,17 +206,10 @@ func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.Ha
 			// Log detailed error for debugging
 			log.Printf("Database query failed: %v\nInstrument: %s\nStart: %v\nEnd: %v\nInterval: %s",
 				err, instrumentName, start, end, bucketInterval)
-			http.Error(w, fmt.Sprintf(`{"error":"database query failed: %v"}`, err), http.StatusInternalServerError)
+			WriteJSONError(w, http.StatusInternalServerError, "database query failed")
 			return
 		}
 		defer rows.Close()
-
-		// Parse instrument metadata once (outside loop)
-		parsed, err := parser.GetParsedInstrument(instrumentName)
-		if err != nil {
-			http.Error(w, fmt.Sprintf(`{"error":"invalid instrument name: %v"}`, err), http.StatusBadRequest)
-			return
-		}
 
 		// Preallocate slice with estimated capacity to prevent repeated reallocations
 		estimatedPoints := EstimateDataPoints(start, end, bucketInterval)
@@ -289,56 +240,31 @@ func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.Ha
 				&openInterestZ,
 			)
 			if err != nil {
-				http.Error(w, `{"error":"failed to scan row data"}`, http.StatusInternalServerError)
+				WriteJSONError(w, http.StatusInternalServerError, "failed to scan row data")
 				return
 			}
 
-			// Only set values if not NULL
-			if markPrice != nil {
-				point.MarkPrice = *markPrice
-			}
-			if underlyingPrice != nil {
-				point.UnderlyingPrice = *underlyingPrice
-			}
-			if markIV != nil {
-				point.MarkIV = *markIV
-			}
-			if delta != nil {
-				point.Delta = *delta
-			}
-			if gamma != nil {
-				point.Gamma = *gamma
-			}
-			if vega != nil {
-				point.Vega = *vega
-			}
-			if theta != nil {
-				point.Theta = *theta
-			}
-			if openInterest != nil {
-				point.OpenInterest = *openInterest
-			}
-			if volumeUSD != nil {
-				point.VolumeUSD = *volumeUSD
-			}
-			if markPriceZ != nil {
-				point.MarkPriceZ = *markPriceZ
-			}
-			if markIVZ != nil {
-				point.MarkIVZ = *markIVZ
-			}
-			if deltaZ != nil {
-				point.DeltaZ = *deltaZ
-			}
-			if openInterestZ != nil {
-				point.OpenInterestZ = *openInterestZ
-			}
+			// NULL and non-finite values (REAL can store NaN and AVG propagates it, which JSON cannot carry)
+			// leave the field unset.
+			point.MarkPrice = finiteOrZero(markPrice)
+			point.UnderlyingPrice = finiteOrZero(underlyingPrice)
+			point.MarkIV = finiteOrZero(markIV)
+			point.Delta = finiteOrNil(delta)
+			point.Gamma = finiteOrNil(gamma)
+			point.Vega = finiteOrNil(vega)
+			point.Theta = finiteOrNil(theta)
+			point.OpenInterest = finiteOrNil(openInterest)
+			point.VolumeUSD = finiteOrNil(volumeUSD)
+			point.MarkPriceZ = finiteOrNil(markPriceZ)
+			point.MarkIVZ = finiteOrNil(markIVZ)
+			point.DeltaZ = finiteOrNil(deltaZ)
+			point.OpenInterestZ = finiteOrNil(openInterestZ)
 
 			// COMPUTE: Calculate theoretical price using Black-Scholes
 			// CRITICAL: Calculate from historical timestamp, not current time
 			if point.UnderlyingPrice > 0 && point.MarkIV > 0 && parsed.Strike > 0 {
 				// Calculate time-to-expiry from the HISTORICAL point's timestamp
-				T := parsed.ExpirationTime.Sub(point.Time).Hours() / (24 * 365.25)
+				T := parsed.ExpirationTime.Sub(point.Time).Hours() / (24 * 365) // Deribit's 365-day year, as in state, model and compute
 
 				// Only calculate if option hasn't expired yet
 				if T > 0 {
@@ -436,7 +362,8 @@ func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.Ha
 				if theoStddev > 0 {
 					for i := range rawPoints {
 						if rawPoints[i].TheoreticalPrice > 0 {
-							rawPoints[i].TheoreticalPriceZ = (rawPoints[i].TheoreticalPrice - theoMean) / theoStddev
+							z := (rawPoints[i].TheoreticalPrice - theoMean) / theoStddev
+							rawPoints[i].TheoreticalPriceZ = &z
 						}
 					}
 				}
@@ -460,7 +387,8 @@ func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.Ha
 				if deviationStddev > 0 {
 					for i := range rawPoints {
 						if rawPoints[i].PriceDeviation != 0 {
-							rawPoints[i].PriceDeviationZ = (rawPoints[i].PriceDeviation - deviationMean) / deviationStddev
+							z := (rawPoints[i].PriceDeviation - deviationMean) / deviationStddev
+							rawPoints[i].PriceDeviationZ = &z
 						}
 					}
 				}
@@ -471,7 +399,7 @@ func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.Ha
 
 		// Check for errors after iteration
 		if err := rows.Err(); err != nil {
-			http.Error(w, `{"error":"error iterating rows"}`, http.StatusInternalServerError)
+			WriteJSONError(w, http.StatusInternalServerError, "error iterating rows")
 			return
 		}
 
@@ -483,22 +411,6 @@ func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.Ha
 			"count":           len(data),
 			"data":            data,
 		}
-
-		// OPTIMIZATION #1: Cache the response for about one bucket (10s..5min)
-		if redisClient != nil {
-			if jsonData, err := sonic.Marshal(response); err == nil {
-				// Use background context with timeout to ensure cache write completes
-				// even if request context is cancelled, but don't block indefinitely
-				cacheCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				defer cancel()
-				if err := redisClient.Set(cacheCtx, cacheKey, jsonData, historyCacheTTL(src.step)); err != nil {
-					log.Printf("Failed to cache response for key %s: %v", cacheKey, err)
-				}
-			}
-		}
-		// Add cache miss header
-		w.Header().Set("X-Cache", "MISS")
-		w.Header().Set("X-Cache-Key", cacheKey)
 
 		WriteJSONResponse(w, http.StatusOK, response)
 	}

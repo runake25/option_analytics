@@ -70,7 +70,8 @@ export function createMarket(api: URL, opts: MarketOptions = {}): Market {
   async function model(u: Underlying, t: number): Promise<ModelData | null> {
     const last = models.get(u);
     if (last && t - last.at < modelTtlMs) return last.fit;
-    const fit = await json(`/api/model/${u}`).then(parseModel, () => last?.fit ?? null);
+    // A failed request and a body that does not parse both keep the last good fit.
+    const fit = await json(`/api/model/${u}`).then((raw) => parseModel(raw) ?? last?.fit ?? null, () => last?.fit ?? null);
     models.set(u, { at: t, fit });
     return fit;
   }
@@ -116,7 +117,7 @@ const Row = z.object({
   option_type: z.enum(['call', 'put']),
   mark_price: z.number(),
   mark_price_usd: z.number(),
-  underlying_price: z.number(),
+  underlying_price: z.number().positive(),
   mark_iv: z.number(),
   bid_price: z.number(),
   ask_price: z.number(),
@@ -160,6 +161,8 @@ export function parseModel(raw: unknown): ModelData | null {
   return { ...fit, ...(known && { params: known }), instruments: {} };
 }
 
+const FUTURE_SKEW_MS = 60_000;
+
 function once<T>(f: () => T): () => T {
   let cached: { value: T } | null = null;
   return () => (cached ??= { value: f() }).value;
@@ -169,8 +172,12 @@ export function buildSnapshot(
   parts: { rows: OptionData[]; dropped: number; index: Record<Underlying, number>; bates: Record<Underlying, ModelData | null>; fetchedAt: number },
   sliceCache: SliceCache,
 ): Snapshot {
+  // The newest row stamp, ignoring stamps that run ahead of the read (clock skew up to FUTURE_SKEW_MS is clamped to it).
   let asOf = 0;
-  for (const r of parts.rows) asOf = Math.max(asOf, Date.parse(r.timestamp));
+  for (const r of parts.rows) {
+    const t = Date.parse(r.timestamp);
+    if (t <= parts.fetchedAt + FUTURE_SKEW_MS) asOf = Math.max(asOf, Math.min(t, parts.fetchedAt));
+  }
   const market = (u: Underlying): UnderlyingMarket => {
     const options = parts.rows.filter((r) => r.underlying === u);
     const slices = once(() => sliceCache.build(u, options));

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { atBound, buildGrid, orderedParams, RATIO_COLS } from '../../../web/src/features/vol/logic';
 import { expiryLabel, pct, signed } from '../../../web/src/lib/format';
+import { smileChart } from '../chart/charts';
 import { defineTool, expiryRef, iv, ivDiff, round, toDays, usd, volPts, warn, zDetail, zExpiryRef, zIv, zUnderlying, type Warning } from '../contract';
 
 const VolSurfaceData = z.object({
@@ -66,7 +67,7 @@ export const getVolSurface = defineTool({
       return {
         ...expiryRef(e.summary.code),
         days: toDays(e.summary.time - ctx.now),
-        forward_usd: usd(s?.forward ?? e.summary.forward),
+        forward_usd: usd(e.summary.forward),
         svi:
           s && fit
             ? { atm_iv: iv(s.atmIv), rr25_iv: ivDiff(s.rr25), bf25_iv: ivDiff(s.bf25), rmse_vol_pts: volPts(fit.rmseVolPts), butterfly_arb: !s.arb?.ok }
@@ -104,9 +105,11 @@ export const getVolSurface = defineTool({
           (pinned.length ? `; pinned at a bound: ${pinned.join(', ')}.` : '; no parameter at a bound.')
         : 'No Bates fit yet.',
     ];
+    const chart = smileChart(underlying, m.slices(), expiryLabel);
     return {
       ok: true,
       underlying,
+      charts: chart ? [chart] : undefined,
       summary: parts.filter(Boolean).join(' '),
       data: {
         expiries,

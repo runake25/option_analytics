@@ -2,6 +2,8 @@ import { z } from 'zod';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { parseExpiry } from '../../web/src/lib/expiry';
 import type { Underlying } from '../../web/src/lib/options';
+import type { Chart } from './chart/charts';
+import { liveSnapshot } from './live';
 import type { Snapshot } from './market';
 
 export const SOURCE = 'deribit';
@@ -9,7 +11,8 @@ export const STALE_MS = 60_000;
 
 export const round = (v: number, dp: number): number => {
   const f = 10 ** dp;
-  return Math.round(v * f) / f + 0;
+  // Half away from zero, so a credit and the matching debit print the same magnitude.
+  return (Math.sign(v) * Math.round(Math.abs(v) * f)) / f + 0;
 };
 
 /** Deribit IV in percent (45.5) to a decimal (0.455). null when missing or non-positive. */
@@ -75,6 +78,7 @@ export const WARNING_CODES = [
   'distribution_lognormal_fallback',
   'level_outside_quoted_strikes',
   'rr25_unavailable',
+  'no_entry_prices',
 ] as const;
 export type WarningCode = (typeof WARNING_CODES)[number];
 export type Warning = WarningCode | `${WarningCode}: ${string}`;
@@ -88,6 +92,11 @@ export const ERROR_CODES = [
   'duplicate_leg',
   'no_option_legs',
   'no_quotes',
+  'invalid_link',
+  'invalid_input',
+  'unknown_instrument',
+  'mixed_underlyings',
+  'history_unavailable',
   'upstream_unavailable',
   'internal_error',
 ] as const;
@@ -107,6 +116,8 @@ export interface Success<D> {
   data: D;
   warnings: Warning[];
   links?: { builder: string };
+  /** Pictures of the same numbers; the server rasterizes them to PNG image blocks after the text. */
+  charts?: Chart[];
 }
 export interface Failure {
   ok: false;
@@ -166,6 +177,8 @@ export interface Ctx {
   snapshot: Snapshot;
   now: number;
   site: URL;
+  /** What the tool's `load` fetched, for the few tools that read more than the market snapshot. */
+  loaded?: unknown;
 }
 
 /**
@@ -178,8 +191,14 @@ export interface Tool<I extends z.ZodRawShape = z.ZodRawShape, D extends z.ZodTy
   description: string;
   input: I;
   data: D;
+  /** Optional async read beside the market snapshot (get_history). A Failure ends the call; anything else reaches run as ctx.loaded. */
+  load?(deps: { api: URL; fetch?: typeof fetch }, input: z.infer<z.ZodObject<I>>): Promise<unknown>;
   run(ctx: Ctx, input: z.infer<z.ZodObject<I>>): Outcome<z.infer<D>>;
 }
-export const defineTool = <I extends z.ZodRawShape, D extends z.ZodType>(t: Tool<I, D>): Tool<I, D> => t;
+/** Every tool runs against the read as it stands at ctx.now: expiries settled since the read are gone (see liveSnapshot). */
+export const defineTool = <I extends z.ZodRawShape, D extends z.ZodType>(t: Tool<I, D>): Tool<I, D> => ({
+  ...t,
+  run: (ctx, input) => t.run({ ...ctx, snapshot: liveSnapshot(ctx.snapshot, ctx.now) }, input),
+});
 
 export const inputSchema = <I extends z.ZodRawShape>(t: Tool<I>) => z.strictObject(t.input);

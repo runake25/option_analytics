@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -9,6 +10,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// ErrNotConfigured marks a connection failure that waiting cannot fix: the URL is unset or malformed.
+var ErrNotConfigured = errors.New("timescaledb not configured")
 
 // TimescaleDB manages the connection pool to TimescaleDB
 type TimescaleDB struct {
@@ -20,40 +24,37 @@ func NewTimescaleDB() (*TimescaleDB, error) {
 	// Get database URL from environment
 	dbURL := os.Getenv("TIMESCALEDB_URL")
 	if dbURL == "" {
-		return nil, fmt.Errorf("TIMESCALEDB_URL environment variable not set")
+		return nil, fmt.Errorf("%w: TIMESCALEDB_URL environment variable not set", ErrNotConfigured)
 	}
 
 	// Parse connection config
 	config, err := pgxpool.ParseConfig(dbURL)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse database URL: %w", err)
+		return nil, fmt.Errorf("%w: failed to parse database URL: %v", ErrNotConfigured, err)
 	}
 
 	// Configure connection pool
-	config.MaxConns = 25                                // Maximum connections
-	config.MinConns = 5                                 // Minimum idle connections
-	config.MaxConnLifetime = time.Hour                  // Recycle connections after 1 hour
-	config.MaxConnIdleTime = 30 * time.Minute           // Close idle connections after 30 min
-	config.HealthCheckPeriod = time.Minute              // Health check every minute
-	config.ConnConfig.ConnectTimeout = 30 * time.Second // Connection timeout
+	config.MaxConns = 25                               // Maximum connections
+	config.MinConns = 5                                // Minimum idle connections
+	config.MaxConnLifetime = time.Hour                 // Recycle connections after 1 hour
+	config.MaxConnIdleTime = 30 * time.Minute          // Close idle connections after 30 min
+	config.HealthCheckPeriod = time.Minute             // Health check every minute
+	config.ConnConfig.ConnectTimeout = 5 * time.Second // Connection timeout
 
-	// Create connection pool
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	pool, err := pgxpool.NewWithConfig(ctx, config)
+	// The pool connects lazily and reconnects by itself, so a database that is
+	// down now (still booting, restarting) costs history only while it is down.
+	// Startup never waits on it and nothing needs restarting when it returns.
+	pool, err := pgxpool.NewWithConfig(context.Background(), config)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create connection pool: %w", err)
+		return nil, fmt.Errorf("%w: %v", ErrNotConfigured, err)
 	}
-
-	// Test connection
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
 	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("failed to ping database: %w", err)
+		log.Printf("[TimescaleDB] not reachable yet, history resumes when it is: %v", err)
+	} else {
+		log.Printf("[TimescaleDB] Connected (max_conns=%d, min_conns=%d)", config.MaxConns, config.MinConns)
 	}
-
-	log.Printf("[TimescaleDB] Connected successfully (max_conns=%d, min_conns=%d)\n",
-		config.MaxConns, config.MinConns)
 
 	db := &TimescaleDB{Pool: pool}
 
@@ -133,29 +134,6 @@ func (db *TimescaleDB) GetPoolStats() map[string]interface{} {
 		"utilization_percent": utilization,
 		"health":              health,
 	}
-}
-
-// HealthCheck verifies the database connection is healthy
-func (db *TimescaleDB) HealthCheck(ctx context.Context) error {
-	if db.Pool == nil {
-		return fmt.Errorf("connection pool is nil")
-	}
-
-	// Ping with timeout
-	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-
-	if err := db.Pool.Ping(pingCtx); err != nil {
-		return fmt.Errorf("ping failed: %w", err)
-	}
-
-	// Check pool stats
-	stats := db.Pool.Stat()
-	if stats.TotalConns() == 0 {
-		return fmt.Errorf("no active connections in pool")
-	}
-
-	return nil
 }
 
 // GetStats returns connection pool statistics

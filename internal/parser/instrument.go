@@ -2,6 +2,7 @@ package parser
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -27,6 +28,11 @@ func ParseInstrumentName(name string) (underlying string, strike float64, expira
 	strike, parseErr := strconv.ParseFloat(parts[2], 64)
 	if parseErr != nil {
 		return "", 0, "", "", fmt.Errorf("invalid strike price %q in instrument %q: %w", parts[2], name, parseErr)
+	}
+
+	// ParseFloat accepts NaN, Inf and 0; none of them is a strike.
+	if math.IsNaN(strike) || math.IsInf(strike, 0) || strike <= 0 {
+		return "", 0, "", "", fmt.Errorf("invalid strike price %q in instrument %q: must be finite and positive", parts[2], name)
 	}
 
 	// Parse option type

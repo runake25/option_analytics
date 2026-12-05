@@ -1,17 +1,4 @@
 services:
-  redis:
-    image: redis:7-alpine
-    ports:
-      - "6379:6379"
-    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 3
-    networks:
-      - app-network
-
   timescaledb:
     image: timescale/timescaledb:latest-pg16
     ports:
@@ -28,9 +15,8 @@ services:
       - ./scripts/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./scripts/02_policies.sql:/docker-entrypoint-initdb.d/02_policies.sql:ro
       - ./scripts/03_aggregates.sql:/docker-entrypoint-initdb.d/03_aggregates.sql:ro
-      - ./scripts/04_bates.sql:/docker-entrypoint-initdb.d/04_bates.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d crypto_options_db"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d crypto_options_db"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -50,15 +36,15 @@ services:
       - ./go.mod:/app/go.mod
       - ./go.sum:/app/go.sum
     environment:
-      - RISK_FREE_RATE=0.0
-      - REDIS_URL=redis:6379
       - TIMESCALEDB_URL=postgres://postgres:postgres@timescaledb:5432/crypto_options_db?sslmode=disable
       - CURRENCIES=BTC,ETH
-      - EXPIRY_MONTHS=6
-      - MAX_STRIKE_DISTANCE=0.4
+      - EXPIRY_MONTHS=0
+      - MAX_STRIKE_DISTANCE=0
+      - UNIVERSE_REFRESH=10m
+      - FEED_SHARDS=4
+      - PUBLISH_INTERVAL=25ms
+      - MODEL_INTERVAL=15s
     depends_on:
-      redis:
-        condition: service_healthy
       timescaledb:
         condition: service_healthy
     # air is already installed in the image (see Dockerfile.dev), so just run it.

@@ -37,8 +37,8 @@ export interface Metrics {
       tracked: number;
       priced: number;
       data_age_seconds: number;
-      poll_interval_s: number;
-      last_poll_ms: number;
+      /** Deribit WebSocket connections the options are spread across; absent on servers that predate the per-instrument stream. */
+      shards?: number;
     };
     publisher: {
       interval_ms: number;
@@ -46,9 +46,6 @@ export interface Metrics {
       last_seq?: number;
       options_sent: number;
       bytes_published: number;
-      redis_fallbacks: number;
-      redis_configured: boolean;
-      last_redis_error?: string;
     };
   };
   uptime_seconds: number;

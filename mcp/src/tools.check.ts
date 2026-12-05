@@ -82,6 +82,7 @@ const CASES: Array<{ tool: string; args: Record<string, unknown> }> = [
   { tool: 'price_strategy', args: { underlying: 'BTC', name: 'Bear call 55/60', legs: bearCall } },
   { tool: 'price_strategy', args: { underlying: 'BTC', legs: ironCondor } },
   { tool: 'price_strategy', args: { underlying: 'BTC', legs: ironCondor, pricing: 'mark', detail: 'full' } },
+  { tool: 'view_position', args: { underlying: 'BTC', name: 'Covered call', legs: coveredCall } },
   { tool: 'price_strategy', args: { underlying: 'ETH', legs: [{ side: 'short', type: 'call', strike: 1700, expiry: '25DEC26', size: 1 }] } },
   { tool: 'price_strategy', args: { underlying: 'BTC', name: 'Covered call', legs: coveredCall } },
   { tool: 'price_strategy', args: { underlying: 'BTC', name: '16-delta strangle', legs: strangle16 } },
@@ -115,7 +116,7 @@ for (const { tool, args } of CASES) {
   const tokens = Math.round(JSON.stringify(sc).length / 4);
   const budget = args.detail === 'full' ? 8000 : 2000;
   ok(tokens < budget, `${label}: ${tokens} tokens, under ${budget}`);
-  ok(('links' in sc) === (tool === 'price_strategy'), `${label}: a Builder link exactly when a book was priced`);
+  ok(('links' in sc) === (tool === 'price_strategy' || tool === 'view_position'), `${label}: a Builder link exactly when a book was priced`);
   console.log(`      summary: ${String(sc.summary)}`);
   if (Array.isArray(sc.warnings) && sc.warnings.length) console.log(`      warnings: ${sc.warnings.join(', ')}`);
 }
@@ -222,7 +223,7 @@ const legErrors = z
 ok(legErrors.success, `two bad legs reach the wire as error.legs, the first on top: ${twoBadText}`);
 
 const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-await createServer({ market: { snapshot: () => Promise.resolve(snap) }, site: FIXTURE_SITE, version: 'check' }).connect(serverSide);
+await createServer({ market: { snapshot: () => Promise.resolve(snap) }, api: new URL('http://localhost:1'), site: FIXTURE_SITE, version: 'check' }).connect(serverSide);
 const client = new Client({ name: 'tools-check', version: '0' });
 await client.connect(clientSide);
 const { tools: listed } = await client.listTools();

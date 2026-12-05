@@ -1,7 +1,9 @@
 package parser
 
 import (
+	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -33,28 +35,43 @@ func GetParsedInstrument(name string) (*ParsedInstrument, error) {
 	return parseAndCache(name)
 }
 
-// parseAndCache parses and caches a new instrument (slow path)
-func parseAndCache(name string) (*ParsedInstrument, error) {
-	// Parse instrument
+// maxLazyEntries bounds the entries added on demand. The live universe is stored by PrePopulateCache and is
+// not counted (Deribit lists a few thousand BTC/ETH options); everything else comes from callers such as the
+// history endpoint, which passes the URL path element, so it must not be able to grow the map without limit.
+const maxLazyEntries = 10_000
+
+var lazyEntries atomic.Int64
+
+// parseInstrument parses a name into its cached form.
+func parseInstrument(name string) (*ParsedInstrument, error) {
 	underlying, strike, expiration, optionType, err := ParseInstrumentName(name)
 	if err != nil {
 		return nil, err
 	}
-
-	// Parse expiration time once and cache it
-	expirationTime := parseExpirationTime(expiration)
-
-	meta := &ParsedInstrument{
+	expirationTime, err := parseExpirationTime(expiration)
+	if err != nil {
+		return nil, fmt.Errorf("invalid expiration %q in instrument %q: %w", expiration, name, err)
+	}
+	return &ParsedInstrument{
 		Underlying:     underlying,
 		Strike:         strike,
 		Expiration:     expiration,
 		OptionType:     optionType,
 		ExpirationTime: expirationTime,
+	}, nil
+}
+
+// parseAndCache parses a new instrument (slow path) and remembers it while the on-demand budget lasts.
+func parseAndCache(name string) (*ParsedInstrument, error) {
+	meta, err := parseInstrument(name)
+	if err != nil {
+		return nil, err
 	}
-
-	// Cache it for future lookups (sync.Map handles concurrent writes safely)
-	instrumentCache.Store(name, meta)
-
+	if lazyEntries.Load() < maxLazyEntries {
+		if _, loaded := instrumentCache.LoadOrStore(name, meta); !loaded {
+			lazyEntries.Add(1)
+		}
+	}
 	return meta, nil
 }
 
@@ -64,37 +81,23 @@ func parseAndCache(name string) (*ParsedInstrument, error) {
 // OPTIMIZATION: sync.Map allows concurrent writes during initialization
 func PrePopulateCache(instruments []string) error {
 	for _, name := range instruments {
-		// Parse instrument
-		underlying, strike, expiration, optionType, err := ParseInstrumentName(name)
+		meta, err := parseInstrument(name)
 		if err != nil {
 			return err
 		}
-
-		// Parse expiration time once
-		expirationTime := parseExpirationTime(expiration)
-
-		// Store in cache (sync.Map handles concurrent access safely)
-		instrumentCache.Store(name, &ParsedInstrument{
-			Underlying:     underlying,
-			Strike:         strike,
-			Expiration:     expiration,
-			OptionType:     optionType,
-			ExpirationTime: expirationTime,
-		})
+		instrumentCache.Store(name, meta)
 	}
-
 	return nil
 }
 
 // parseExpirationTime parses Deribit expiration format "4OCT25" to time.Time
 // This is called once during cache population, not on every ticker update
-func parseExpirationTime(expiration string) time.Time {
+func parseExpirationTime(expiration string) (time.Time, error) {
 	// Deribit format: "4OCT25" = October 4, 2025 at 08:00 UTC
-	layout := "2Jan06"
-	t, err := time.Parse(layout, expiration)
+	t, err := time.Parse("2Jan06", expiration)
 	if err != nil {
-		return time.Time{} // Return zero time on error
+		return time.Time{}, err
 	}
 	// Options expire at 08:00 UTC
-	return time.Date(t.Year(), t.Month(), t.Day(), 8, 0, 0, 0, time.UTC)
+	return time.Date(t.Year(), t.Month(), t.Day(), 8, 0, 0, 0, time.UTC), nil
 }

@@ -35,22 +35,55 @@ func NewSlice(p Params, tau float64, cfg Config) (*Slice, error) {
 	}
 	half := cfg.L * math.Sqrt(c2+math.Sqrt(math.Max(c4, 0)))
 	a, b := c1-half, c1+half
-	s := &Slice{Tau: tau, a: a, b: b, w: make([]float64, cfg.N)}
 	step := math.Pi / (b - a)
-	for k := range s.w {
-		u := float64(k) * step
-		phi := LogCF(complex(u, 0), tau, &p)
-		// exp(lnphi - i u a)
-		mag := math.Exp(real(phi))
-		ang := imag(phi) - u*a
-		s.w[k] = mag * math.Cos(ang)
-	}
-	for _, v := range s.w {
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return nil, errors.New("characteristic function not finite")
+	s := &Slice{Tau: tau, a: a, b: b}
+	// The cosine series needs more terms the wider [a,b] is, and the payoff integrals carry a factor
+	// exp(b), so a truncated series is amplified into prices outside [intrinsic, F]. The weights do not
+	// depend on N, so extend them until the tail is small after that amplification, or refuse the slice.
+	n := cfg.N
+	for {
+		if err := s.extend(n, step, &p); err != nil {
+			return nil, err
 		}
+		if s.tailError() < tailTol {
+			return s, nil
+		}
+		if n >= maxTerms {
+			return nil, errors.New("COS series does not converge for these parameters")
+		}
+		n *= 2
 	}
-	return s, nil
+}
+
+const (
+	// tailTol bounds max|w_k| * exp(b) over the last quarter of the terms. Measured against N=32768: a tail
+	// of 0.4 gives a worst price error of 1.7e-8 F, 1e3 gives 1e-3 F, 1e5 gives 0.1 F to 0.76 F.
+	tailTol  = 1.0
+	maxTerms = 4096
+)
+
+// extend computes the weights up to n terms.
+func (s *Slice) extend(n int, step float64, p *Params) error {
+	for k := len(s.w); k < n; k++ {
+		u := float64(k) * step
+		phi := LogCF(complex(u, 0), s.Tau, p)
+		// exp(lnphi - i u a)
+		v := math.Exp(real(phi)) * math.Cos(imag(phi)-u*s.a)
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return errors.New("characteristic function not finite")
+		}
+		s.w = append(s.w, v)
+	}
+	return nil
+}
+
+func (s *Slice) tailError() float64 {
+	n := len(s.w)
+	var tail float64
+	for _, v := range s.w[n-n/4:] {
+		tail = math.Max(tail, math.Abs(v))
+	}
+	return tail * math.Exp(s.b)
 }
 
 // Price returns the USD price of a European option on forward F with strike K.
@@ -58,6 +91,9 @@ func NewSlice(p Params, tau float64, cfg Config) (*Slice, error) {
 // conditioned number) and the other side follows from put-call parity
 // C - P = F - K, which therefore holds exactly.
 func (s *Slice) Price(F, K float64, isCall bool) float64 {
+	if math.IsNaN(F) || math.IsNaN(K) {
+		return math.NaN() // otherwise every comparison below is false and a put prices as 0
+	}
 	otmCall := K >= F
 	v := s.otm(F, K, otmCall)
 	switch {

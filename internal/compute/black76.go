@@ -30,8 +30,11 @@ func Black76(F, K, T, sigma float64, isCall bool) float64 {
 // Black76Greeks returns Greeks matching what Deribit publishes on its ticker
 // channel (verified to within 0.1% against live tickers for delta, vega, theta).
 func Black76Greeks(F, K, T, sigma float64, isCall bool) Greeks {
-	if F <= 0 || K <= 0 || T <= 0 || sigma <= 0 {
+	if !(F > 0 && K > 0) {
 		return Greeks{}
+	}
+	if !(T > 0 && sigma > 0) {
+		return intrinsicGreeks(F, K, T, isCall)
 	}
 	sqrtT := math.Sqrt(T)
 	d1, d2 := d1d2(F, K, T, sigma)
@@ -52,11 +55,32 @@ func Black76Greeks(F, K, T, sigma float64, isCall bool) Greeks {
 	return g
 }
 
+// intrinsicGreeks is the sigma -> 0+ (or T -> 0+) limit, the same case in which Black76 returns the
+// intrinsic value: an in-the-money option has delta +-1 and no convexity. At the money the limit of
+// N(d1) is 1/2. Rho keeps the discount-free K*T slope while time remains.
+func intrinsicGreeks(F, K, T float64, isCall bool) Greeks {
+	var g Greeks
+	switch {
+	case F == K:
+		g.Delta = 0.5
+	case isCall == (F > K):
+		g.Delta = 1
+		if T > 0 {
+			g.Rho = K * T / 100
+		}
+	}
+	if !isCall {
+		g.Delta, g.Rho = -g.Delta, -g.Rho
+	}
+	return g
+}
+
 // ImpliedVol inverts Black76 for a USD premium by bisection. It returns 0 when the
-// price carries no volatility information (zero, below intrinsic, or above the
-// no-arbitrage bound), mirroring Deribit's bid_iv/ask_iv of 0 for empty books.
+// price carries no volatility information (zero, below intrinsic, above the no-arbitrage
+// bound, so small that the implied vol is under the minVol floor, or any NaN input),
+// mirroring Deribit's bid_iv/ask_iv of 0 for empty books.
 func ImpliedVol(price, F, K, T float64, isCall bool) float64 {
-	if price <= 0 || F <= 0 || K <= 0 || T <= 0 {
+	if !(price > 0 && F > 0 && K > 0 && T > 0) { // written to be false for NaN
 		return 0
 	}
 	upper := F
@@ -67,8 +91,8 @@ func ImpliedVol(price, F, K, T float64, isCall bool) float64 {
 		return 0
 	}
 	lo, hi := minVol, maxVol
-	if Black76(F, K, T, hi, isCall) < price {
-		return 0
+	if Black76(F, K, T, hi, isCall) < price || Black76(F, K, T, lo, isCall) > price {
+		return 0 // above the vol ceiling or below the floor: the bisection would return the bracket end
 	}
 	for i := 0; i < 80 && hi-lo > 1e-7; i++ {
 		mid := (lo + hi) / 2
