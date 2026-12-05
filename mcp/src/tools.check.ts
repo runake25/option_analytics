@@ -82,6 +82,7 @@ const CASES: Array<{ tool: string; args: Record<string, unknown> }> = [
   { tool: 'price_strategy', args: { underlying: 'BTC', name: 'Bear call 55/60', legs: bearCall } },
   { tool: 'price_strategy', args: { underlying: 'BTC', legs: ironCondor } },
   { tool: 'price_strategy', args: { underlying: 'BTC', legs: ironCondor, pricing: 'mark', detail: 'full' } },
+  { tool: 'view_position', args: { underlying: 'BTC', name: 'Covered call', legs: coveredCall } },
   { tool: 'price_strategy', args: { underlying: 'ETH', legs: [{ side: 'short', type: 'call', strike: 1700, expiry: '25DEC26', size: 1 }] } },
   { tool: 'price_strategy', args: { underlying: 'BTC', name: 'Covered call', legs: coveredCall } },
   { tool: 'price_strategy', args: { underlying: 'BTC', name: '16-delta strangle', legs: strangle16 } },

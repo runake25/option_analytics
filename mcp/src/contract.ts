@@ -93,6 +93,7 @@ export const ERROR_CODES = [
   'no_option_legs',
   'no_quotes',
   'invalid_link',
+  'invalid_input',
   'unknown_instrument',
   'mixed_underlyings',
   'history_unavailable',

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-const CHECKS = ['../web/src/vol/density.check.ts', 'src/market.check.ts', 'src/book.check.ts', 'src/tools.check.ts', 'src/behaviour.check.ts', 'src/charts.check.ts'];
+const CHECKS = ['../web/src/vol/density.check.ts', 'src/market.check.ts', 'src/book.check.ts', 'src/tools.check.ts', 'src/behaviour.check.ts', 'src/charts.check.ts', 'src/position.check.ts'];
 
 for (const file of process.argv.length > 2 ? process.argv.slice(2) : CHECKS) {
   const outfile = `dist/checks/${basename(file, '.ts')}.mjs`;

@@ -6,7 +6,7 @@ import { bound, defineTool, dollars, expiryRef, iv, prob, round, sig4, usd, warn
 import { payoffChart, type Chart } from '../chart/charts';
 import { builderLink, describeLegs, MAX_LEGS, MAX_SIZE, reportBook, resolveBook, type Book, type BookReport, type OptionLegSpec } from '../book';
 
-const zSide = z.enum(['long', 'short']);
+export const zSide = z.enum(['long', 'short']);
 const zOptionLeg = z
   .strictObject({
     side: zSide,
@@ -34,7 +34,7 @@ const zOptionLeg = z
     ctx.issues.push({ code: 'custom', input: { strike, delta }, message: 'Give exactly one of strike or delta.' });
     return z.NEVER;
   });
-const zLeg = z.discriminatedUnion('type', [
+export const zLeg = z.discriminatedUnion('type', [
   zOptionLeg,
   z.strictObject({
     side: zSide,
@@ -43,7 +43,7 @@ const zLeg = z.discriminatedUnion('type', [
   }),
 ]);
 
-const zLegOut = z.object({
+export const zLegOut = z.object({
   instrument: z.string(),
   side: zSide,
   type: z.enum(['call', 'put', 'underlying']),
@@ -97,8 +97,7 @@ export const PriceStrategyData = z.object({
   legs: z.array(zLegOut),
 });
 export type Data = z.infer<typeof PriceStrategyData>;
-export const zLegOutShape = zLegOut;
-export { zLeg };
+
 
 export const priceStrategy = defineTool({
   name: 'price_strategy',

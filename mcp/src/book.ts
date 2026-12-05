@@ -1,5 +1,5 @@
 import { bookPnlAt, chartRange, legName, payoffSeries, scenarioMatrix, type PayoffSeries } from '../../web/src/features/builder/logic';
-import { encodeSharedBook } from '../../web/src/features/builder/share';
+import { decodeSharedBook, encodeSharedBook } from '../../web/src/features/builder/share';
 import { expiryTime, isFloorQuote, MIN_QTY, type ChainRow, type Underlying } from '../../web/src/lib/options';
 import {
   analyze,
@@ -149,6 +149,32 @@ export function resolveBook(snap: Snapshot, spec: BookSpec, now: number): Book |
     market,
     deltaTargets,
   };
+}
+
+/**
+ * The inverse of builderLink: a Builder URL (any origin, `?share=` payload), a `share=...` query string or the bare
+ * payload, back to its name and legs. The decoder is the site's own, so a link the site accepts is accepted here.
+ */
+export function parseBuilderLink(input: string): { name: string; legs: Leg[] } | Failure {
+  const text = input.trim();
+  let payload = text;
+  if (URL.canParse(text)) payload = new URL(text).searchParams.get('share') ?? '';
+  else if (/^\??([^=&]*&)*share=/.test(text)) payload = new URLSearchParams(text.replace(/^\?/, '')).get('share') ?? '';
+  const book = decodeSharedBook(payload);
+  if (!book) return fail('invalid_link', 'Not a Builder share link: expected https://optiondashboard.site/builder?share=... as the Builder or price_strategy gives it.');
+  return book;
+}
+
+/** A Book from legs that already exist (a decoded link): each option must still be in the live chain. */
+export function bookFromLegs(snap: Snapshot, name: string, legs: readonly Leg[], mode: PriceMode): Book | Failure {
+  const underlyings = new Set(legs.map((l) => l.instrument.slice(0, 3)));
+  if (underlyings.size > 1) return fail('mixed_underlyings', 'The link holds BTC and ETH legs; the payoff cannot mix them. Open each underlying as its own book.');
+  const underlying: Underlying = underlyings.has('ETH') ? 'ETH' : 'BTC';
+  const market = snap.markets[underlying];
+  const gone = legs.filter((l) => !isLinearInstrument(l.instrument) && !market.byName.has(l.instrument)).map((l) => l.instrument);
+  if (gone.length) return fail('unknown_instrument', `Not in the live ${underlying} chain (expired, or not listed): ${gone.join(', ')}.`, gone);
+  if (legs.every((l) => isLinearInstrument(l.instrument))) return fail('no_option_legs', 'A book needs at least one option leg: the underlying alone has no expiry to measure at.');
+  return { [resolved]: true, name: cleanName(name) || `${underlying} strategy`, mode, legs, market, deltaTargets: new Map() };
 }
 
 export interface BookReport {
