@@ -26,7 +26,9 @@ function Chart({ slices, focus, model, focusRef }: { slices: Slice[]; focus: Sli
   const clipId = `smile-clip${useId().replace(/:/g, '')}`;
   const w = Math.max(280, width);
   const iw = w - PAD.l - PAD.r;
-  const ih = H - PAD.t - PAD.b;
+  // On a phone the axis is one row of strikes; the log-moneyness row below it returns from md.
+  const twoRows = w >= 520;
+  const ih = H - PAD.t - (twoRows ? PAD.b : PAD.b - 14);
 
   const dom = useMemo(() => {
     let kLo = Infinity;
@@ -74,7 +76,6 @@ function Chart({ slices, focus, model, focusRef }: { slices: Slice[]; focus: Sli
   const anyFit = modelPts.some((m) => m.inFit);
   const runs = anyFit ? modelRuns(modelPts) : [];
   const runPath = (pts: ModelPt[]) => pts.map((m, i) => `${i ? 'L' : 'M'}${X(m.x).toFixed(1)},${Y(m.iv).toFixed(1)}`).join('');
-  const inY = (v: number) => v >= dom.yLo && v <= dom.yHi;
 
   const scrub = useScrub(focus.points.length, (px) => nearest(focus.points.length, (i) => X(focus.points[i].k), px));
   const near = scrub.i === null ? null : (focus.points[scrub.i] ?? null);
@@ -109,12 +110,14 @@ function Chart({ slices, focus, model, focusRef }: { slices: Slice[]; focus: Sli
         ))}
         {kt.map((k) => (
           <g key={`k${k}`}>
-            <text x={X(k)} y={H - 20} textAnchor="middle" className="num chart-tick">
+            <text x={X(k)} y={twoRows ? H - 20 : H - 6} textAnchor="middle" className="num chart-tick">
               {int(Math.round(strikeAt(k) / 100) * 100)}
             </text>
-            <text x={X(k)} y={H - 6} textAnchor="middle" className="num chart-tick">
-              {k === 0 ? 'ATM' : signed(k, 2)}
-            </text>
+            {twoRows && (
+              <text x={X(k)} y={H - 6} textAnchor="middle" className="num chart-tick">
+                {k === 0 ? 'ATM' : signed(k, 2)}
+              </text>
+            )}
           </g>
         ))}
         <line x1={X(0)} x2={X(0)} y1={PAD.t} y2={PAD.t + ih} stroke="var(--line-strong)" strokeDasharray="3 3" />
@@ -153,19 +156,6 @@ function Chart({ slices, focus, model, focusRef }: { slices: Slice[]; focus: Sli
               .map((m) => (
                 <rect key={m.x} x={X(m.x) - 2.5} y={Y(m.iv) - 2.5} width={5} height={5} transform={`rotate(45 ${X(m.x)} ${Y(m.iv)})`} fill="var(--panel)" stroke="var(--accent)" strokeWidth={1.2} />
               ))}
-          {runs
-            .filter((r) => !r.inFit && r.pts.length > 1)
-            .map((r, i) => {
-              // label the extrapolated run at its outer end, inside the plot
-              const end = r.pts[0].inFit ? r.pts[r.pts.length - 1] : r.pts[0];
-              if (!inY(end.iv)) return null;
-              const left = X(end.x) < PAD.l + iw / 2;
-              return (
-                <text key={`l${i}`} x={X(end.x) + (left ? 4 : -4)} y={Y(end.iv) - 5} textAnchor={left ? 'start' : 'end'} fill="var(--accent)" fillOpacity={0.7} className="chart-tick">
-                  extrapolated
-                </text>
-              );
-            })}
         </g>
         {sviRefOn && focus.fit && Y(sviAt(focus, labelK)) > PAD.t + 10 && (
           <text x={X(labelK) - 4} y={Y(sviAt(focus, labelK)) - 6} textAnchor="end" fill="var(--fg)" fillOpacity={0.8} pointerEvents="none" className="chart-tick">
@@ -249,11 +239,11 @@ export function SmilePanel({
           <span className="inline-flex items-center gap-1"><span className="size-2 rounded-full bg-put" />Puts</span>
           <span className="inline-flex items-center gap-1"><span className="inline-block h-0.5 w-3 bg-fg" />SVI fit</span>
           <span className="inline-flex items-center gap-1"><span className="inline-block size-2 rotate-45 border border-accent" />Bates</span>
-          <span className="inline-flex items-center gap-1 max-md:hidden">
+          <span className="inline-flex items-center gap-1">
             <svg width="14" height="6" aria-hidden="true">
               <line x1="0" x2="14" y1="3" y2="3" stroke="var(--accent)" strokeOpacity="0.5" strokeDasharray="3 3" />
             </svg>
-            extrapolated
+            Bates, extrapolated
           </span>
           <GuideLink anchor="smile" />
         </span>
