@@ -1,4 +1,4 @@
-// Audit reproductions for the HTTP and stdio transports: each case starts dist/server.mjs, so run `npm run build` first.
+// Transport checks for the HTTP and stdio servers: each case starts dist/server.mjs, so run `npm run build` first.
 //   cd mcp && npm run build && node scripts/audit-transport.mjs
 // Every case prints PASS or FAIL with the finding ID and exits 1 if any fail. No case reaches the market backend:
 // OD_API_URL points at a closed port, and none of the requests is a tool call.
@@ -62,29 +62,29 @@ function raw(port, bytes, { waitMs = 700, host = '127.0.0.1' } = {}) {
 const post = (host, body) =>
   `POST /mcp HTTP/1.1\r\nHost: ${host}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`;
 
-// mcp-07: a request target that URL cannot parse against a base ("///", "/\") makes handleHttp throw before it routes,
+// a request target that URL cannot parse against a base ("///", "/\") makes handleHttp throw before it routes,
 // so the client gets a 500 "Internal error" and the server logs a stack for what is a plain 404.
 {
   const s = await startHttp({ HOST: '127.0.0.1' });
   const a = await raw(s.port, `GET /// HTTP/1.1\r\nHost: 127.0.0.1:${s.port}\r\nConnection: close\r\n\r\n`);
   const b = await raw(s.port, `GET /\\ HTTP/1.1\r\nHost: 127.0.0.1:${s.port}\r\nConnection: close\r\n\r\n`);
-  report(a.status >= 400 && a.status < 500 && b.status >= 400 && b.status < 500, `mcp-07-unparseable-request-target-is-500: GET /// -> ${a.status}, GET /\\ -> ${b.status}; server log: ${/Invalid URL/.test(s.log()) ? 'logged "Invalid URL" stack' : 'quiet'}`);
+  report(a.status >= 400 && a.status < 500 && b.status >= 400 && b.status < 500, `unparseable-request-target-is-500: GET /// -> ${a.status}, GET /\\ -> ${b.status}; server log: ${/Invalid URL/.test(s.log()) ? 'logged "Invalid URL" stack' : 'quiet'}`);
 
-  // mcp-14: host names are case-insensitive (RFC 3986 section 3.2.2, RFC 9110 section 7.2); the Host check compares bytes.
+  // host names are case-insensitive (RFC 3986 section 3.2.2, RFC 9110 section 7.2); the Host check compares bytes.
   const lower = await raw(s.port, post(`localhost:${s.port}`, LIST_TOOLS));
   const upper = await raw(s.port, post(`LOCALHOST:${s.port}`, LIST_TOOLS));
-  report(lower.status === 200 && upper.status === 200, `mcp-14-host-check-is-case-sensitive: Host localhost -> ${lower.status}, Host LOCALHOST -> ${upper.status}`);
+  report(lower.status === 200 && upper.status === 200, `host-check-is-case-sensitive: Host localhost -> ${lower.status}, Host LOCALHOST -> ${upper.status}`);
 
-  // mcp-09: "64 KB body cap". Without a Content-Length the server cannot refuse up front, but it should answer 413 as soon
+  // "64 KB body cap". Without a Content-Length the server cannot refuse up front, but it should answer 413 as soon
   // as the body passes 64 KB; it reads (and discards) the rest of the stream first, so the answer comes only when the sender stops.
   const big = 'a'.repeat(70_000);
   const chunked = `POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:${s.port}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n${big.length.toString(16)}\r\n${big}\r\n`;
   const over = await raw(s.port, chunked, { waitMs: 1_500 });
-  report(over.status === 413, `mcp-09-body-cap-drains-whole-stream: 70 KB sent, stream left open for 1.5 s -> status ${over.status || 'none yet'}`);
+  report(over.status === 413, `body-cap-drains-whole-stream: 70 KB sent, stream left open for 1.5 s -> status ${over.status || 'none yet'}`);
   s.stop();
 }
 
-// mcp-08: HOST set but empty (an unset compose variable, `HOST=`) is not the default 127.0.0.1: `env.HOST ?? default`
+// HOST set but empty (an unset compose variable, `HOST=`) is not the default 127.0.0.1: `env.HOST ?? default`
 // keeps '', listen() then binds every interface, and the Host check (loopback binds only) is off.
 {
   const s = await startHttp({ HOST: '' });
@@ -94,11 +94,11 @@ const post = (host, body) =>
   const probe = external ?? '::1';
   const reached = await raw(s.port, post(`${probe}:${s.port}`, LIST_TOOLS), { host: probe });
   const evil = await raw(s.port, post(`evil.example:${s.port}`, LIST_TOOLS), { host: '127.0.0.1' });
-  report(reached.status === 0 && evil.status === 403, `mcp-08-empty-host-binds-all-interfaces: HOST="" reached on ${probe} -> ${reached.status || reached.error}; Host evil.example -> ${evil.status}; log: ${s.log().trim().split('\n')[0]}`);
+  report(reached.status === 0 && evil.status === 403, `empty-host-binds-all-interfaces: HOST="" reached on ${probe} -> ${reached.status || reached.error}; Host evil.example -> ${evil.status}; log: ${s.log().trim().split('\n')[0]}`);
   s.stop();
 }
 
-// mcp-10: PORT only matters with --http, but parseConfig validates it in every mode, so a stdio server exits with code 2
+// PORT only matters with --http, but parseConfig validates it in every mode, so a stdio server exits with code 2
 // when the shell exports PORT empty or non-numeric (a client config that inherits it, or an unset template variable).
 {
   const child = spawn(process.execPath, SERVER, { env: { ...BASE_ENV, PORT: 'not-a-port' }, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -110,7 +110,7 @@ const post = (host, body) =>
   child.on('exit', (code) => (exited = code));
   child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'audit', version: '0' } } })}\n`);
   await pause(1_500);
-  report(exited === null && out.includes('"serverInfo"'), `mcp-10-stdio-rejects-unused-port: PORT=not-a-port, stdio -> ${exited === null ? 'running' : `exit ${exited}`}${err ? `; stderr: ${err.split('\n')[0]}` : ''}`);
+  report(exited === null && out.includes('"serverInfo"'), `stdio-rejects-unused-port: PORT=not-a-port, stdio -> ${exited === null ? 'running' : `exit ${exited}`}${err ? `; stderr: ${err.split('\n')[0]}` : ''}`);
   child.kill();
 }
 
