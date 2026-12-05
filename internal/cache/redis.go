@@ -8,7 +8,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/bytedance/sonic"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 )
@@ -134,47 +133,6 @@ func (r *RedisClient) Get(ctx context.Context, key string) ([]byte, error) {
 	return []byte(val), nil
 }
 
-// Delete removes a key from Redis
-func (r *RedisClient) Delete(ctx context.Context, key string) error {
-	return r.client.Del(ctx, key).Err()
-}
-
-// AddTimeSeriesPoint adds a metric data point to a Redis Sorted Set
-// Score is the Unix timestamp (milliseconds), member is the JSON-encoded metric value
-func (r *RedisClient) AddTimeSeriesPoint(ctx context.Context, key string, timestamp time.Time, value interface{}) error {
-	// Marshal value to JSON using sonic
-	jsonData, err := sonic.Marshal(value)
-	if err != nil {
-		return fmt.Errorf("failed to marshal value to JSON: %w", err)
-	}
-
-	score := float64(timestamp.UnixMilli())
-	return r.client.ZAdd(ctx, key, redis.Z{
-		Score:  score,
-		Member: string(jsonData),
-	}).Err()
-}
-
-// GetTimeSeriesRange retrieves time-series data points within a time range
-// Returns data points sorted by timestamp (oldest first)
-func (r *RedisClient) GetTimeSeriesRange(ctx context.Context, key string, start, end time.Time) ([]string, error) {
-	startScore := start.UnixMilli()
-	endScore := end.UnixMilli()
-
-	vals, err := r.client.ZRangeByScore(ctx, key, &redis.ZRangeBy{
-		Min: fmt.Sprintf("%d", startScore),
-		Max: fmt.Sprintf("%d", endScore),
-	}).Result()
-
-	return vals, err
-}
-
-// RemoveOldTimeSeriesData removes data points older than the specified time
-func (r *RedisClient) RemoveOldTimeSeriesData(ctx context.Context, key string, before time.Time) error {
-	score := before.UnixMilli()
-	return r.client.ZRemRangeByScore(ctx, key, "-inf", fmt.Sprintf("%d", score)).Err()
-}
-
 // Pipeline creates a Redis pipeline for batch operations
 func (r *RedisClient) Pipeline() redis.Pipeliner {
 	return r.client.Pipeline()
@@ -195,11 +153,6 @@ func (r *RedisClient) HGetAll(ctx context.Context, key string) (map[string]strin
 	return r.client.HGetAll(ctx, key).Result()
 }
 
-// HMGet retrieves multiple hash fields
-func (r *RedisClient) HMGet(ctx context.Context, key string, fields ...string) ([]interface{}, error) {
-	return r.client.HMGet(ctx, key, fields...).Result()
-}
-
 // Scan iterates over keys matching a pattern using cursor-based iteration
 // This is non-blocking and safe for production use
 func (r *RedisClient) Scan(ctx context.Context, cursor uint64, match string, count int64) ([]string, uint64, error) {
@@ -210,10 +163,4 @@ func (r *RedisClient) Scan(ctx context.Context, cursor uint64, match string, cou
 // Expire sets a TTL on a key
 func (r *RedisClient) Expire(ctx context.Context, key string, ttl time.Duration) error {
 	return r.client.Expire(ctx, key, ttl).Err()
-}
-
-// Keys returns all keys matching a pattern
-// WARNING: This is a blocking operation - use Scan for production
-func (r *RedisClient) Keys(ctx context.Context, pattern string) ([]string, error) {
-	return r.client.Keys(ctx, pattern).Result()
 }

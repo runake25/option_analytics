@@ -18,18 +18,6 @@ SELECT add_retention_policy('option_ticks', INTERVAL '4 hours', schedule_interva
 \echo '✓ option_ticks policies configured (4h retention, 1h compression)'
 
 -- ============================================================================
--- model_calibrations policies
--- ============================================================================
-
--- Compression policy: Compress data older than 1 hour
-SELECT add_compression_policy('model_calibrations', INTERVAL '1 hour', if_not_exists => TRUE);
-
--- Retention policy: Keep last 7 days
-SELECT add_retention_policy('model_calibrations', INTERVAL '7 days', if_not_exists => TRUE);
-
-\echo '✓ model_calibrations policies configured (7d retention, 1h compression)'
-
--- ============================================================================
 -- Verify policies
 -- ============================================================================
 
@@ -42,7 +30,7 @@ SELECT
     config->>'drop_after' as retention,
     config->>'compress_after' as compress_after
 FROM timescaledb_information.jobs
-WHERE hypertable_name IN ('option_ticks', 'model_calibrations')
+WHERE hypertable_name = 'option_ticks'
 ORDER BY hypertable_name, proc_name;
 
 \echo ''

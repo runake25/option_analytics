@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto-options-analytics/internal/logger"
 	"fmt"
-	"sync/atomic"
 	"time"
 
 	"github.com/sony/gobreaker"
@@ -16,7 +15,6 @@ import (
 type CircuitBreakerRedisClient struct {
 	*RedisClient // Embedded for compatibility
 	breaker      *gobreaker.CircuitBreaker
-	failedOps    uint64 // Atomic counter for monitoring (use atomic.AddUint64)
 }
 
 // NewCircuitBreakerRedisClient creates a Redis client with circuit breaker
@@ -82,7 +80,6 @@ func (cb *CircuitBreakerRedisClient) Set(ctx context.Context, key string, value 
 	})
 
 	if err != nil {
-		atomic.AddUint64(&cb.failedOps, 1) // Increment counter, no I/O
 		return err
 	}
 	return nil
@@ -102,7 +99,6 @@ func (cb *CircuitBreakerRedisClient) Get(ctx context.Context, key string) ([]byt
 	})
 
 	if err != nil {
-		atomic.AddUint64(&cb.failedOps, 1)
 		return nil, err
 	}
 
@@ -118,109 +114,7 @@ func (cb *CircuitBreakerRedisClient) Get(ctx context.Context, key string) ([]byt
 	return data, nil
 }
 
-// Delete removes a key from Redis with circuit breaker protection
-func (cb *CircuitBreakerRedisClient) Delete(ctx context.Context, key string) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	default:
-	}
-
-	_, err := cb.breaker.Execute(func() (interface{}, error) {
-		return nil, cb.RedisClient.Delete(ctx, key)
-	})
-
-	if err != nil {
-		atomic.AddUint64(&cb.failedOps, 1)
-		return err
-	}
-	return nil
-}
-
-// AddTimeSeriesPoint adds a metric with circuit breaker protection
-func (cb *CircuitBreakerRedisClient) AddTimeSeriesPoint(ctx context.Context, key string, timestamp time.Time, value interface{}) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	default:
-	}
-
-	_, err := cb.breaker.Execute(func() (interface{}, error) {
-		return nil, cb.RedisClient.AddTimeSeriesPoint(ctx, key, timestamp, value)
-	})
-
-	if err != nil {
-		atomic.AddUint64(&cb.failedOps, 1)
-		return err
-	}
-	return nil
-}
-
-// GetTimeSeriesRange retrieves time-series data with circuit breaker protection
-func (cb *CircuitBreakerRedisClient) GetTimeSeriesRange(ctx context.Context, key string, start, end time.Time) ([]string, error) {
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	default:
-	}
-
-	result, err := cb.breaker.Execute(func() (interface{}, error) {
-		return cb.RedisClient.GetTimeSeriesRange(ctx, key, start, end)
-	})
-
-	if err != nil {
-		atomic.AddUint64(&cb.failedOps, 1)
-		return nil, err // Return error explicitly, don't hide it
-	}
-
-	// Safe type assertion
-	data, ok := result.([]string)
-	if !ok {
-		return nil, fmt.Errorf("unexpected type: %T", result)
-	}
-	return data, nil
-}
-
-// RemoveOldTimeSeriesData removes old data with circuit breaker protection
-func (cb *CircuitBreakerRedisClient) RemoveOldTimeSeriesData(ctx context.Context, key string, before time.Time) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	default:
-	}
-
-	_, err := cb.breaker.Execute(func() (interface{}, error) {
-		return nil, cb.RedisClient.RemoveOldTimeSeriesData(ctx, key, before)
-	})
-
-	if err != nil {
-		atomic.AddUint64(&cb.failedOps, 1)
-		return err
-	}
-	return nil
-}
-
 // State returns the current circuit breaker state
 func (cb *CircuitBreakerRedisClient) State() gobreaker.State {
 	return cb.breaker.State()
-}
-
-// StateString returns a human-readable circuit breaker state
-func (cb *CircuitBreakerRedisClient) StateString() string {
-	state := cb.breaker.State()
-	switch state {
-	case gobreaker.StateClosed:
-		return "CLOSED (healthy)"
-	case gobreaker.StateHalfOpen:
-		return "HALF-OPEN (testing)"
-	case gobreaker.StateOpen:
-		return "OPEN (failing)"
-	default:
-		return fmt.Sprintf("UNKNOWN (%v)", state)
-	}
-}
-
-// GetFailedOps returns the count of failed operations (for monitoring)
-func (cb *CircuitBreakerRedisClient) GetFailedOps() uint64 {
-	return atomic.LoadUint64(&cb.failedOps)
 }

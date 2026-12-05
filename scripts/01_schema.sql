@@ -58,46 +58,12 @@ WHERE volume_usd > 0;
 \echo '✓ option_ticks table created'
 
 -- ============================================================================
--- 2. model_calibrations - Model parameters audit trail
--- ============================================================================
--- Stores Black-Scholes/Bates model parameters over time
--- Retention: 7 days | Compression: After 1 hour | Storage: ~10 MB
--- ============================================================================
-
-CREATE TABLE IF NOT EXISTS model_calibrations (
-    time            TIMESTAMPTZ NOT NULL,
-    underlying      TEXT NOT NULL,
-    model_type      TEXT NOT NULL,
-    params          JSONB NOT NULL,
-    fit_error       REAL,
-    model_ver       BIGINT NOT NULL,
-    
-    PRIMARY KEY (time, underlying)
-);
-
--- Convert to hypertable with 1-day chunks
-SELECT create_hypertable('model_calibrations', 'time', 
-    if_not_exists => TRUE, 
-    chunk_time_interval => INTERVAL '1 day'
-);
-
--- Enable compression
-ALTER TABLE model_calibrations SET (
-    timescaledb.compress,
-    timescaledb.compress_segmentby = 'underlying',
-    timescaledb.compress_orderby = 'time DESC'
-);
-
-\echo '✓ model_calibrations table created'
-
--- ============================================================================
 -- Summary
 -- ============================================================================
 \echo ''
 \echo '=== Schema Initialization Complete ==='
 \echo 'Tables created:'
 \echo '  - option_ticks (with volume_usd column)'
-\echo '  - model_calibrations'
 \echo ''
 \echo 'Next steps:'
 \echo '  1. Run 02_policies.sql to add retention and compression policies'

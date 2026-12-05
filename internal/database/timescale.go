@@ -135,29 +135,6 @@ func (db *TimescaleDB) GetPoolStats() map[string]interface{} {
 	}
 }
 
-// HealthCheck verifies the database connection is healthy
-func (db *TimescaleDB) HealthCheck(ctx context.Context) error {
-	if db.Pool == nil {
-		return fmt.Errorf("connection pool is nil")
-	}
-
-	// Ping with timeout
-	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-
-	if err := db.Pool.Ping(pingCtx); err != nil {
-		return fmt.Errorf("ping failed: %w", err)
-	}
-
-	// Check pool stats
-	stats := db.Pool.Stat()
-	if stats.TotalConns() == 0 {
-		return fmt.Errorf("no active connections in pool")
-	}
-
-	return nil
-}
-
 // GetStats returns connection pool statistics
 func (db *TimescaleDB) GetStats() map[string]interface{} {
 	if db.Pool == nil {

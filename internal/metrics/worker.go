@@ -2,7 +2,6 @@ package metrics
 
 import (
 	"sync/atomic"
-	"time"
 )
 
 // WorkerPoolMetrics tracks worker pool performance
@@ -35,29 +34,6 @@ func NewWorkerPoolMonitor(totalWorkers, queueCapacity int, getQueueDepth func() 
 		queueCapacity: queueCapacity,
 		getQueueDepth: getQueueDepth,
 	}
-}
-
-// WorkerStart increments active worker count and tracks peak
-func (m *WorkerPoolMonitor) WorkerStart() {
-	newActive := atomic.AddInt32(&m.activeWorkers, 1)
-
-	// Update peak if necessary (lock-free compare-and-swap)
-	for {
-		currentPeak := atomic.LoadInt32(&m.peakActiveWorkers)
-		if newActive <= currentPeak {
-			break
-		}
-		if atomic.CompareAndSwapInt32(&m.peakActiveWorkers, currentPeak, newActive) {
-			break
-		}
-	}
-}
-
-// WorkerDone decrements active worker count and records processing time
-func (m *WorkerPoolMonitor) WorkerDone(processingTime time.Duration) {
-	atomic.AddInt32(&m.activeWorkers, -1)
-	atomic.AddUint64(&m.totalProcessed, 1)
-	atomic.AddUint64(&m.totalProcessingNs, uint64(processingTime.Nanoseconds()))
 }
 
 // GetMetrics returns current worker pool metrics
@@ -96,9 +72,4 @@ func (m *WorkerPoolMonitor) GetMetrics() WorkerPoolMetrics {
 		TotalProcessed:    totalProcessed,
 		QueueUtilization:  queueUtilization,
 	}
-}
-
-// ResetPeak resets the peak active workers counter (useful for monitoring windows)
-func (m *WorkerPoolMonitor) ResetPeak() {
-	atomic.StoreInt32(&m.peakActiveWorkers, 0)
 }

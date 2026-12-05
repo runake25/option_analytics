@@ -105,88 +105,6 @@ func NewIVSurface(underlying string) *IVSurface {
 	}
 }
 
-// InitializeFromOptions batch-initializes the surface from existing options
-func (s *IVSurface) InitializeFromOptions(options []*types.OptionState) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	// OPTIMIZATION #5: Use pooled maps
-	strikeSet := strikeSetPool.Get().(map[float64]bool)
-	expirySet := expirySetPool.Get().(map[time.Time]bool)
-	defer func() {
-		// Clear and return to pool
-		for k := range strikeSet {
-			delete(strikeSet, k)
-		}
-		strikeSetPool.Put(strikeSet)
-		for k := range expirySet {
-			delete(expirySet, k)
-		}
-		expirySetPool.Put(expirySet)
-	}()
-
-	callCount := 0
-	putCount := 0
-
-	// OPTIMIZATION #2: Pre-allocate strike maps for known strikes
-	knownStrikes := make(map[float64]bool, len(options)/10)
-	for _, opt := range options {
-		if opt.MarkIV > 0 && opt.MarkIV <= 500.0 {
-			knownStrikes[opt.Strike] = true
-		}
-	}
-
-	// Pre-allocate all strike maps upfront
-	for strike := range knownStrikes {
-		if s.CallIV[strike] == nil {
-			s.CallIV[strike] = make(map[time.Time]float64, 10)
-		}
-		if s.PutIV[strike] == nil {
-			s.PutIV[strike] = make(map[time.Time]float64, 10)
-		}
-	}
-
-	for _, opt := range options {
-		// Validate IV (Deribit sends IV in percentage format, e.g., 58.03 = 58.03%)
-		if opt.MarkIV <= 0 || opt.MarkIV > 500.0 {
-			continue // Skip invalid IVs (0 or > 500%)
-		}
-
-		// Select appropriate grid
-		grid := s.CallIV
-		if opt.OptionType == "put" {
-			grid = s.PutIV
-			putCount++
-		} else {
-			callCount++
-		}
-
-		// Store IV (map already pre-allocated)
-		grid[opt.Strike][opt.ExpirationTime] = opt.MarkIV
-
-		// Track unique strikes and expirations
-		strikeSet[opt.Strike] = true
-		expirySet[opt.ExpirationTime] = true
-
-		// Update spot price (use underlying price from any option)
-		if opt.UnderlyingPrice > 0 {
-			s.SpotPrice = opt.UnderlyingPrice
-		}
-	}
-
-	// Rebuild sorted axes
-	s.rebuildAxesUnsafe(strikeSet, expirySet)
-	s.LastUpdate = time.Now()
-
-	logger.Info("IV Surface initialized",
-		zap.String("underlying", s.Underlying),
-		zap.Int("calls", callCount),
-		zap.Int("puts", putCount),
-		zap.Int("strikes", len(strikeSet)),
-		zap.Int("expirations", len(expirySet)),
-	)
-}
-
 // UpdateSpotPrice updates the spot price (thread-safe)
 func (s *IVSurface) UpdateSpotPrice(spotPrice float64) {
 	s.mu.Lock()
@@ -816,9 +734,4 @@ func (m *IVSurfaceManager) GetStats() map[string]interface{} {
 	}
 
 	return stats
-}
-
-// GetUpdateCount returns the total number of IV updates
-func (m *IVSurfaceManager) GetUpdateCount() uint64 {
-	return m.updateCount.Load()
 }
