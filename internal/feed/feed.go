@@ -1,18 +1,25 @@
 // Package feed ingests Deribit market data into the in-memory state store.
 //
-// It subscribes to deribit_price_index.{ccy}_usd (spot index).
-// Greeks and bid/ask IV are derived locally with Black-76 (see compute.Black76Greeks).
+// Every option streams from its own ticker.{instrument}.100ms channel (mark, IV,
+// quotes and sizes, forward, open interest, volume), plus deribit_price_index
+// for spot. The channels are spread over FEED_SHARDS WebSocket connections that
+// share nothing but the store. Greeks and bid/ask IV are derived locally with
+// Black-76 (see compute.Black76Greeks).
+//
+// The instrument universe is listed over REST at start and every UniverseRefresh.
+// When the set changes, the shard streams restart on the new channel set.
 package feed
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"hash/fnv"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"go.uber.org/zap"
 
 	"crypto-options-analytics/internal/deribit"
@@ -25,10 +32,12 @@ import (
 const DeribitWSURL = "wss://www.deribit.com/ws/api/v2"
 
 type Config struct {
-	Currencies        []string      // e.g. BTC, ETH
-	ExpiryMonths      int           // track expiries up to this many months out
-	MaxStrikeDistance float64       // keep strikes within this fraction of spot
-	UniverseRefresh   time.Duration // how often to re-list instruments
+	Currencies        []string // e.g. BTC, ETH
+	ExpiryMonths      int      // track expiries up to this many months out; 0 = no limit
+	MaxStrikeDistance float64  // keep strikes within this fraction of spot; 0 = no limit
+	UniverseRefresh   time.Duration
+	Shards            int    // Deribit connections; the channels are split across them
+	WSURL             string // defaults to DeribitWSURL
 }
 
 type Feed struct {
@@ -37,18 +46,43 @@ type Feed struct {
 	latency   *metrics.LatencyTracker
 	freshness *metrics.FreshnessTracker
 
-	connected  atomic.Bool
+	// mu guards the universe, the running streams and the bootstrap flag.
+	mu           sync.Mutex
+	names        []string // sorted instrument names the streams should cover
+	runCtx       context.Context
+	streams      *streamSet
+	bootstrapped bool
+
+	// Counters shared by all shards.
+	shardsUp   atomic.Int64 // connections that have delivered data
+	shards     atomic.Int64 // connections in the current stream set
 	messages   atomic.Uint64
 	reconnects atomic.Uint64
-	channels   atomic.Int64
+	channels   atomic.Int64 // channels Deribit has acknowledged
+}
+
+// streamSet is one generation of shard connections.
+type streamSet struct {
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
 }
 
 func New(cfg Config, store *state.Store, latency *metrics.LatencyTracker, freshness *metrics.FreshnessTracker) *Feed {
+	cfg.Shards = max(cfg.Shards, 1)
+	if cfg.UniverseRefresh <= 0 {
+		cfg.UniverseRefresh = 10 * time.Minute
+	}
+	if cfg.WSURL == "" {
+		cfg.WSURL = DeribitWSURL
+	}
 	return &Feed{cfg: cfg, store: store, latency: latency, freshness: freshness}
 }
 
-// LoadUniverse lists instruments and applies an initial book snapshot. It must
-// succeed once before Run so the store knows what to track.
+// LoadUniverse lists the instruments, hands the set to the store and the
+// streams, and on the first call seeds the store with a REST book snapshot so
+// the API has data before the first ticker arrives. It must succeed once before
+// Run. Later calls only change what is tracked, because a REST snapshot is older
+// than what the streams have already delivered.
 func (f *Feed) LoadUniverse() error {
 	var names []string
 	var books []deribit.BookSummary
@@ -74,21 +108,109 @@ func (f *Feed) LoadUniverse() error {
 		logger.Log.Warn("Some instrument names failed to parse", zap.Error(err))
 	}
 	f.store.SetUniverse(names)
-	f.store.ApplyBookSummary(books)
+	f.mu.Lock()
+	first := !f.bootstrapped
+	f.bootstrapped = true
+	f.mu.Unlock()
+	if first {
+		f.store.ApplyBookSummary(books)
+	}
 	tracked, priced, _ := f.store.Stats()
 	logger.Log.Info("Instrument universe loaded", zap.Int("tracked", tracked), zap.Int("priced", priced))
+	if f.setInstruments(names) {
+		logger.Log.Info("Stream channel set changed", zap.Int("instruments", len(names)))
+	}
 	return nil
 }
 
-// Run blocks until ctx is cancelled, keeping the stream and universe fresh.
+// setInstruments makes names the set the streams cover. It restarts the shard
+// streams only when the set differs from the current one, so calling it again
+// with the same set does nothing.
+func (f *Feed) setInstruments(names []string) bool {
+	names = slices.Clone(names)
+	slices.Sort(names)
+	names = slices.Compact(names)
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if slices.Equal(names, f.names) {
+		return false
+	}
+	f.names = names
+	f.restartStreamsLocked()
+	return true
+}
+
+func (f *Feed) restartStreamsLocked() {
+	f.stopStreamsLocked()
+	if f.runCtx == nil || f.runCtx.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(f.runCtx)
+	set := &streamSet{cancel: cancel}
+	n := 0
+	for id, channels := range partition(f.names, f.cfg.Currencies, f.cfg.Shards) {
+		if len(channels) == 0 {
+			continue
+		}
+		n++
+		set.wg.Add(1)
+		go func() {
+			defer set.wg.Done()
+			f.runShard(ctx, id, channels)
+		}()
+	}
+	f.streams = set
+	f.shards.Store(int64(n))
+}
+
+// stopStreamsLocked closes the current shard connections and waits for them.
+func (f *Feed) stopStreamsLocked() {
+	if f.streams == nil {
+		return
+	}
+	f.streams.cancel()
+	f.streams.wg.Wait()
+	f.streams = nil
+	f.shards.Store(0)
+}
+
+// partition splits the channels over shards deterministically: an instrument
+// always lands on the shard its name hashes to, so the split does not depend on
+// listing order. The spot index channels ride on shard 0.
+func partition(names, currencies []string, shards int) [][]string {
+	out := make([][]string, max(shards, 1))
+	for _, n := range names {
+		h := fnv.New32a()
+		h.Write([]byte(n))
+		i := int(h.Sum32() % uint32(len(out)))
+		out[i] = append(out[i], "ticker."+n+".100ms")
+	}
+	for _, ccy := range currencies {
+		out[0] = append(out[0], "deribit_price_index."+strings.ToLower(ccy)+"_usd")
+	}
+	return out
+}
+
+// Run blocks until ctx is cancelled. It starts the streams on the universe
+// LoadUniverse found and keeps the universe fresh.
 func (f *Feed) Run(ctx context.Context) {
-	go f.every(ctx, time.Minute, func(context.Context) { f.store.PruneExpired() })
+	f.mu.Lock()
+	f.runCtx = ctx
+	f.restartStreamsLocked()
+	f.mu.Unlock()
+
+	go f.every(ctx, time.Minute, f.pruneExpired)
 	go f.every(ctx, f.cfg.UniverseRefresh, func(context.Context) {
 		if err := f.LoadUniverse(); err != nil {
 			logger.Log.Warn("Universe refresh failed", zap.Error(err))
 		}
 	})
-	f.streamForever(ctx)
+
+	<-ctx.Done()
+	f.mu.Lock()
+	f.stopStreamsLocked()
+	f.mu.Unlock()
 }
 
 func (f *Feed) every(ctx context.Context, d time.Duration, fn func(context.Context)) {
@@ -104,127 +226,27 @@ func (f *Feed) every(ctx context.Context, d time.Duration, fn func(context.Conte
 	}
 }
 
-func (f *Feed) streamForever(ctx context.Context) {
-	const maxBackoff = 60 * time.Second
-	backoff := time.Second
-	for ctx.Err() == nil {
-		started := time.Now()
-		err := f.stream(ctx)
-		f.connected.Store(false)
-		if ctx.Err() != nil {
-			return
-		}
-		if time.Since(started) > time.Minute {
-			backoff = time.Second // the connection was healthy; reconnect quickly
-		}
-		f.reconnects.Add(1)
-		logger.Log.Warn("Deribit stream disconnected", zap.Error(err), zap.Duration("retry_in", backoff))
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(backoff):
-		}
-		backoff = min(backoff*2, maxBackoff)
-	}
-}
-
-type rpcMessage struct {
-	ID     *int   `json:"id"`
-	Method string `json:"method"`
-	Params struct {
-		Channel string          `json:"channel"`
-		Type    string          `json:"type"`
-		Data    json.RawMessage `json:"data"`
-	} `json:"params"`
-	Error *struct {
-		Code    int    `json:"code"`
-		Message string `json:"message"`
-	} `json:"error"`
-}
-
-type indexData struct {
-	Price     float64 `json:"price"`
-	Timestamp int64   `json:"timestamp"`
-}
-
-func (f *Feed) stream(ctx context.Context) error {
-	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second, EnableCompression: true}
-	conn, _, err := dialer.DialContext(ctx, DeribitWSURL, nil)
-	if err != nil {
-		return fmt.Errorf("dial: %w", err)
-	}
-	defer conn.Close()
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	defer stop()
-
-	var channels []string
-	for _, ccy := range f.cfg.Currencies {
-		idx := strings.ToLower(ccy) + "_usd"
-		channels = append(channels, "deribit_price_index."+idx)
-	}
-	// Deribit sends a test_request every interval; answering it keeps the session open.
-	if err := send(conn, 1, "public/set_heartbeat", map[string]any{"interval": 15}); err != nil {
-		return err
-	}
-	if err := send(conn, 2, "public/subscribe", map[string]any{"channels": channels}); err != nil {
-		return err
-	}
-	f.channels.Store(int64(len(channels)))
-	logger.Log.Info("Subscribed to Deribit", zap.Strings("channels", channels))
-
-	for {
-		conn.SetReadDeadline(time.Now().Add(45 * time.Second))
-		_, raw, err := conn.ReadMessage()
-		if err != nil {
-			return fmt.Errorf("read: %w", err)
-		}
-		start := time.Now()
-		var m rpcMessage
-		if err := json.Unmarshal(raw, &m); err != nil {
-			continue
-		}
-		switch {
-		case m.Error != nil:
-			return fmt.Errorf("deribit error %d: %s", m.Error.Code, m.Error.Message)
-		case m.Method == "heartbeat" && m.Params.Type == "test_request":
-			if err := send(conn, 3, "public/test", map[string]any{}); err != nil {
-				return err
-			}
-		case m.Method == "subscription":
-			f.connected.Store(true)
-			f.messages.Add(1)
-			f.handle(m.Params.Channel, m.Params.Data)
-			f.latency.Record(time.Since(start))
+// pruneExpired drops expired options from the store and from the channel set, so
+// no connection is asked to subscribe to an instrument that no longer exists.
+func (f *Feed) pruneExpired(context.Context) {
+	f.store.PruneExpired()
+	now := time.Now()
+	f.mu.Lock()
+	live := make([]string, 0, len(f.names))
+	for _, n := range f.names {
+		if p, err := parser.GetParsedInstrument(n); err != nil || p.ExpirationTime.After(now) {
+			live = append(live, n)
 		}
 	}
+	f.mu.Unlock()
+	f.setInstruments(live)
 }
 
-func (f *Feed) handle(channel string, data json.RawMessage) {
-	ccy := currencyOf(channel)
-	switch {
-	case strings.HasPrefix(channel, "deribit_price_index."):
-		var d indexData
-		if err := json.Unmarshal(data, &d); err != nil {
-			return
-		}
-		f.store.ApplyIndex(ccy, d.Price, d.Timestamp)
-	}
+// Connected reports whether every shard connection has delivered data.
+func (f *Feed) Connected() bool {
+	n := f.shards.Load()
+	return n > 0 && f.shardsUp.Load() == n
 }
-
-// currencyOf maps "deribit_price_index.btc_usd" to "BTC".
-func currencyOf(channel string) string {
-	idx := channel[strings.LastIndexByte(channel, '.')+1:]
-	ccy, _, _ := strings.Cut(idx, "_")
-	return strings.ToUpper(ccy)
-}
-
-func send(conn *websocket.Conn, id int, method string, params any) error {
-	conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	return conn.WriteJSON(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
-}
-
-// Connected reports whether the stream has delivered data on the current connection.
-func (f *Feed) Connected() bool { return f.connected.Load() }
 
 // Status is exposed on /api/metrics and /health/ready.
 func (f *Feed) Status() map[string]any {
@@ -236,6 +258,7 @@ func (f *Feed) Status() map[string]any {
 	return map[string]any{
 		"connected":        f.Connected(),
 		"channels":         f.channels.Load(),
+		"shards":           f.shards.Load(),
 		"messages":         f.messages.Load(),
 		"reconnects":       f.reconnects.Load(),
 		"tracked":          tracked,

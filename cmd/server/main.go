@@ -48,11 +48,13 @@ func main() {
 		ExpiryMonths:      envInt("EXPIRY_MONTHS", 0),
 		MaxStrikeDistance: envFloat("MAX_STRIKE_DISTANCE", 0),
 		UniverseRefresh:   envDuration("UNIVERSE_REFRESH", 10*time.Minute),
+		Shards:            envInt("FEED_SHARDS", 4),
 	}
 	publishInterval := envDuration("PUBLISH_INTERVAL", time.Second)
 	persistInterval := envDuration("PERSIST_INTERVAL", time.Minute)
 	logger.Log.Info("Starting Crypto Options Analytics Platform",
 		zap.Strings("currencies", cfg.Currencies),
+		zap.Int("feed_shards", cfg.Shards),
 		zap.Duration("publish_interval", publishInterval),
 		zap.Duration("persist_interval", persistInterval))
 
