@@ -35,20 +35,29 @@ interface HalfProps {
   ivHi: number;
   maxOi: number;
   single: boolean;
+  /** A click on a bid or ask trades (mouse). Off on touch, where a tap anywhere in the row selects instead. */
+  trade: boolean;
   onSelect: (name: string) => void;
   onAdd: (o: OptionData, side: 1 | -1) => void;
   /** Right-click: take one unit off the long (ask) or short (bid). */
   onReduce: (o: OptionData, side: 1 | -1) => unknown;
 }
 
-function QuoteButton({ o, kind, mode, unit, selected, onAdd, onReduce }: { o: OptionData; kind: 'bid' | 'ask'; mode: QuoteMode; unit: Unit; selected: boolean; onAdd: HalfProps['onAdd']; onReduce: HalfProps['onReduce'] }) {
+function QuoteButton({ o, kind, mode, unit, selected, trade, onAdd, onReduce }: { o: OptionData; kind: 'bid' | 'ask'; mode: QuoteMode; unit: Unit; selected: boolean; trade: boolean; onAdd: HalfProps['onAdd']; onReduce: HalfProps['onReduce'] }) {
   const { text, value } = quoteCell(o, kind, mode, unit);
-  const ref = useRef<HTMLButtonElement>(null);
+  const ref = useRef<HTMLButtonElement & HTMLDivElement>(null);
   const size = useWorkspace((st) => normalizeQty(o.underlying, st.prefs.clickSize));
   usePulse(ref, text, value);
   // Selected contract: an inset accent ring and a faint wash on its bid and ask cells (the other side of the row stays plain).
   const sel = selected && 'shadow-[inset_0_0_0_1.5px_var(--accent)] bg-accent/8';
   if (text === '—') return <div role="cell" className={cx(CELL, 'text-faint', sel)}>—</div>;
+  if (!trade) {
+    return (
+      <div role="cell" ref={ref} className={cx(CELL, kind === 'bid' ? 'text-bid' : 'text-ask', sel)} data-selected-quote={selected || undefined} data-quote={kind}>
+        {text}
+      </div>
+    );
+  }
   const side = kind === 'ask' ? 1 : -1;
   const what = side === 1 ? 'long' : 'short';
   const label = `Add a simulated ${what} of ${size} ${legLabel(o.instrument_name)} at ${text}. Nothing is sent to Deribit.`;
@@ -115,7 +124,7 @@ const Half = memo(function Half(p: HalfProps) {
         if (k === 'bid' || k === 'ask') {
           return (
             <div key={k} role="presentation" className="contents">
-              <QuoteButton o={o} kind={k} mode={p.quoteMode} unit={p.unit} selected={selected} onAdd={p.onAdd} onReduce={p.onReduce} />
+              <QuoteButton o={o} kind={k} mode={p.quoteMode} unit={p.unit} selected={selected} trade={p.trade} onAdd={p.onAdd} onReduce={p.onReduce} />
               {sr}
             </div>
           );
@@ -205,7 +214,7 @@ const Row = memo(function Row(p: RowProps) {
   const strike = p.strike;
   const showCall = p.side !== 'put';
   const showPut = p.side !== 'call';
-  const base = { unit: p.unit, quoteMode: p.quoteMode, ivLo: p.ivLo, ivHi: p.ivHi, maxOi: p.maxOi, single: p.single, onSelect: p.onSelect, onAdd: p.onAdd, onReduce: p.onReduce };
+  const base = { unit: p.unit, quoteMode: p.quoteMode, ivLo: p.ivLo, ivHi: p.ivHi, maxOi: p.maxOi, single: p.single, trade: p.trade, onSelect: p.onSelect, onAdd: p.onAdd, onReduce: p.onReduce };
   const selCall = showCall && !!call && call.instrument_name === p.selectedName;
   const selPut = showPut && !!put && put.instrument_name === p.selectedName;
   // Keyboard-only selection marker: an accent bar on the strike cell's edge facing the selected side. It shows only
@@ -217,8 +226,16 @@ const Row = memo(function Row(p: RowProps) {
       : selCall || selPut
         ? '[:root[data-chain-kbd]_&]:shadow-[inset_3px_0_0_var(--accent)]'
         : undefined;
+  // The strike selects the side on screen; with both sides shown, the side already selected (calls by default).
+  const strikeKind: Kind = p.side === 'both' ? (p.selectedName?.endsWith('-P') ? 'put' : 'call') : p.side;
+  const strikePick = p.side === 'both' ? (strikeKind === 'put' ? (put ?? call) : (call ?? put)) : strikeKind === 'put' ? put : call;
   const strikeCell = (
-    <div role="rowheader" data-kbd-selected={selCall || selPut || undefined} className={cx('flex h-full items-center justify-between gap-1 border-x border-line bg-raised/50 px-1.5', kbdBar)}>
+    <div
+      role="rowheader"
+      data-kbd-selected={selCall || selPut || undefined}
+      onClick={strikePick ? () => p.onSelect(strikePick.instrument_name) : undefined}
+      className={cx('flex h-full items-center justify-between gap-1 border-x border-line bg-raised/50 px-1.5', strikePick && 'cursor-pointer', kbdBar)}
+    >
       <PositionTag q={p.holdCall} kind="call" />
       <span className="num text-[12px] font-semibold">{int(strike)}</span>
       <PositionTag q={p.holdPut} kind="put" />
@@ -248,6 +265,7 @@ export interface ChainTableProps {
   selected: string | null;
   holdings: Map<string, number>;
   side: Side;
+  trade: boolean;
   onSelect: (name: string) => void;
   onAdd: (o: OptionData, side: 1 | -1) => void;
   onReduce: (o: OptionData, side: 1 | -1) => unknown;
@@ -322,6 +340,7 @@ export function ChainTable(p: ChainTableProps) {
         ivHi={p.ivHi}
         maxOi={p.maxOi}
         single={single}
+        trade={p.trade}
         onSelect={p.onSelect}
         onAdd={p.onAdd}
         onReduce={p.onReduce}
@@ -346,7 +365,8 @@ export function ChainTable(p: ChainTableProps) {
       <div style={{ gridTemplateColumns: template }} className="grid h-[30px]">
         {order.map((c) => {
           const sub = SUBLABEL[c];
-          const help = c === 'bid' ? 'Best bid: what you would sell at. Click to add a simulated short; right-click to take one off your short.' : c === 'ask' ? 'Best offer: what you would buy at. Click to add a simulated long; right-click to take one off your long.' : COLUMN_DEFS[c].help;
+          const how = p.trade ? (c === 'bid' ? ' Click to add a simulated short; right-click to take one off your short.' : ' Click to add a simulated long; right-click to take one off your long.') : '';
+          const help = c === 'bid' ? `Best bid: what you would sell at.${how}` : c === 'ask' ? `Best offer: what you would buy at.${how}` : COLUMN_DEFS[c].help;
           return (
             <div key={c} role="columnheader" title={help} className="flex flex-col items-end justify-center px-2 text-[11px] leading-[13px] font-normal text-muted">
               <span>{c === 'bid' ? 'Bid' : c === 'ask' ? 'Ask' : COLUMN_DEFS[c].label}</span>

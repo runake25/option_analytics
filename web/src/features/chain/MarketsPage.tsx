@@ -21,7 +21,8 @@ import { chainMinWidth, COLUMN_DEFS } from './columns';
 import { deltaText, int, price } from '../../lib/format';
 import { ExpiryStrip } from './ExpiryStrip';
 import { expectedMove } from './expiryStats';
-import { chipDate, expiryDate, expiryShort, ivText, NEAR_DEFAULT, NEAR_SIGMAS, nearTheMoney, strikesWithin } from './shared';
+import { chipDate, expiryDate, expiryShort, ivText, NEAR_DEFAULT, NEAR_SIGMAS, nearTheMoney, quoteCell, strikesWithin } from './shared';
+import { legLabel } from '../../position/model';
 import { Cart } from './Cart';
 import { useChainKeys } from './useChainKeys';
 
@@ -169,6 +170,58 @@ function ChainSkeleton() {
           <div className="od-skeleton h-[18px] rounded" />
         </div>
       ))}
+    </div>
+  );
+}
+
+/**
+ * Touch: a tap on the chain only selects, so the bar carries the trades: sell at the bid, buy at the ask, and the
+ * contract page, as three equal buttons under the contract's name.
+ */
+function TouchSelectionBar({ o, unit, onAdd }: { o: OptionData | null; unit: 'usd' | 'coin'; onAdd: (o: OptionData, side: 1 | -1) => void }) {
+  const size = useWorkspace((s) => (o ? normalizeQty(o.underlying, s.prefs.clickSize) : 1));
+  if (!o) return <div className="flex h-9 shrink-0 items-center border-t border-line px-2 text-[12px] text-muted">No contract selected</div>;
+  const qty = size === 1 ? '' : ` ${size}`;
+  const trade = (side: 1 | -1) => {
+    const kind = side === 1 ? 'ask' : 'bid';
+    const { text } = quoteCell(o, kind, 'price', unit);
+    const verb = side === 1 ? 'Buy' : 'Sell';
+    return (
+      <Button
+        disabled={text === '—'}
+        onClick={() => onAdd(o, side)}
+        aria-label={`Simulated ${verb.toLowerCase()} of ${size} ${legLabel(o.instrument_name)} at ${text}. Nothing is sent to Deribit.`}
+        className="h-[44px] min-w-0 gap-1 px-1"
+      >
+        {verb}
+        {qty} at <span className={cx('num', side === 1 ? 'text-ask' : 'text-bid')}>{text}</span>
+      </Button>
+    );
+  };
+  return (
+    <div className="flex shrink-0 flex-col gap-1.5 border-t border-line px-2 pt-1 pb-1.5">
+      <div className="flex h-5 min-w-0 items-center gap-3 overflow-hidden text-[12px] whitespace-nowrap text-muted">
+        <span className={cx('num font-medium', o.option_type === 'call' ? 'text-call' : 'text-put')}>
+          {chipDate(o.expiration)} {int(o.strike)} {o.option_type === 'call' ? 'Call' : 'Put'}
+        </span>
+        <span className="num">
+          Mark <span className="text-fg">{price(o.mark_price_usd, o.underlying)}</span>
+        </span>
+        <span className="num">
+          IV <span className="text-fg">{ivText(shownIv(o))}</span>
+        </span>
+      </div>
+      <div className="grid grid-cols-3 gap-1.5">
+        {trade(-1)}
+        {trade(1)}
+        <Link
+          to={`/option/${encodeURIComponent(o.instrument_name)}`}
+          className="inline-flex h-[44px] items-center justify-center gap-1 rounded-[5px] border border-line bg-raised text-[13px] font-medium text-fg"
+          title="History, Greeks and smile context for this contract"
+        >
+          Contract page <span aria-hidden="true">→</span>
+        </Link>
+      </div>
     </div>
   );
 }
@@ -536,6 +589,7 @@ export function MarketsPage() {
           selected={selected}
           holdings={holdings}
           side={side}
+          trade={!touch}
           onSelect={onPick}
           onAdd={onAdd}
           onReduce={onReduce}
@@ -575,7 +629,13 @@ export function MarketsPage() {
       <div ref={tabRef} id="markets-view" className="relative min-h-0 flex-1">
         {content}
       </div>
-      {view === 'chain' && !loading && <SelectionBar o={selectedOpt?.underlying === u ? selectedOpt : null} isMobile={isMobile} />}
+      {view === 'chain' &&
+        !loading &&
+        (touch ? (
+          <TouchSelectionBar o={selectedOpt?.underlying === u ? selectedOpt : null} unit={prefs.unit} onAdd={onAdd} />
+        ) : (
+          <SelectionBar o={selectedOpt?.underlying === u ? selectedOpt : null} isMobile={isMobile} />
+        ))}
     </Panel>
   );
 
