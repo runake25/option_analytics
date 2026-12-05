@@ -3,6 +3,7 @@ import { SCENARIO_MOVES, SCENARIO_SHIFTS } from '../../../web/src/features/build
 import { deltaText, expiryLabel, int, pct } from '../../../web/src/lib/format';
 import { isFloorQuote, shownIv } from '../../../web/src/lib/options';
 import { bound, defineTool, dollars, expiryRef, iv, prob, round, sig4, usd, warn, zBound, zDetail, zExpiryInput, zExpiryRef, zIv, zPriceUsd, zUnderlying, type Warning } from '../contract';
+import { payoffChart, type Chart } from '../chart/charts';
 import { builderLink, describeLegs, MAX_LEGS, MAX_SIZE, reportBook, resolveBook, type Book, type BookReport, type OptionLegSpec } from '../book';
 
 const zSide = z.enum(['long', 'short']);
@@ -58,7 +59,7 @@ const zLegOut = z.object({
   fee_usd: z.number(),
 });
 
-const PriceStrategyData = z.object({
+export const PriceStrategyData = z.object({
   name: z.string(),
   pricing: z.enum(['market', 'mark']),
   net_premium_usd: z.number().describe('Credit positive, debit negative, at the entry prices, before fees.'),
@@ -95,7 +96,9 @@ const PriceStrategyData = z.object({
   }),
   legs: z.array(zLegOut),
 });
-type Data = z.infer<typeof PriceStrategyData>;
+export type Data = z.infer<typeof PriceStrategyData>;
+export const zLegOutShape = zLegOut;
+export { zLeg };
 
 export const priceStrategy = defineTool({
   name: 'price_strategy',
@@ -129,11 +132,29 @@ export const priceStrategy = defineTool({
       data: toWire(book, report),
       warnings: warningsFor(book, report),
       links: { builder: builderLink(book, ctx.site) },
+      charts: [bookPayoffChart(book, report)],
     };
   },
 });
 
-function summarize(book: Book, r: BookReport, named: boolean): string {
+export function bookPayoffChart(book: Book, r: BookReport): Chart {
+  const { maxProfit, maxLoss, breakevens } = r.analysis;
+  return payoffChart({
+    title: `${book.name} at ${expiryLabel(r.measuredAt)}`,
+    legs: describeLegs(book),
+    spot: r.value.spot,
+    xs: r.chart.xs,
+    expiry: r.chart.expiry,
+    today: r.chart.today,
+    breakevens,
+    maxProfit,
+    maxLoss,
+    expiryLabel: expiryLabel(r.measuredAt),
+    popText: r.pop.prob === null ? null : `PoP ${pct(r.pop.prob * 100, 0)} (${r.pop.method === 'svi' ? 'skew-aware' : 'flat vol'})`,
+  });
+}
+
+export function summarize(book: Book, r: BookReport, named: boolean): string {
   const legs = describeLegs(book);
   const premium = -r.value.netCost;
   const { maxProfit, maxLoss, breakevens, multiExpiry } = r.analysis;
@@ -160,7 +181,7 @@ function summarize(book: Book, r: BookReport, named: boolean): string {
   );
 }
 
-function toWire(book: Book, r: BookReport): Data {
+export function toWire(book: Book, r: BookReport): Data {
   const { value, analysis } = r;
   const legs = book.legs.map((leg): Data['legs'][number] => {
     const side = leg.side === 1 ? 'long' : 'short';
@@ -229,7 +250,7 @@ function toWire(book: Book, r: BookReport): Data {
   };
 }
 
-function warningsFor(book: Book, r: BookReport): Warning[] {
+export function warningsFor(book: Book, r: BookReport): Warning[] {
   const out: Warning[] = [];
   for (const l of r.value.active) {
     if (book.mode === 'market' && !l.fromBook) out.push(warn('leg_priced_at_mark', l.instrument));

@@ -222,7 +222,7 @@ const legErrors = z
 ok(legErrors.success, `two bad legs reach the wire as error.legs, the first on top: ${twoBadText}`);
 
 const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-await createServer({ market: { snapshot: () => Promise.resolve(snap) }, site: FIXTURE_SITE, version: 'check' }).connect(serverSide);
+await createServer({ market: { snapshot: () => Promise.resolve(snap) }, api: new URL('http://localhost:1'), site: FIXTURE_SITE, version: 'check' }).connect(serverSide);
 const client = new Client({ name: 'tools-check', version: '0' });
 await client.connect(clientSide);
 const { tools: listed } = await client.listTools();

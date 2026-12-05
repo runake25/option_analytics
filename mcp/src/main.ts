@@ -133,7 +133,7 @@ switch (config.mode) {
     break;
   case 'stdio':
   case 'http': {
-    const deps: Deps = { market: createMarket(config.api), site: config.site, version: __VERSION__ };
+    const deps: Deps = { market: createMarket(config.api), api: config.api, site: config.site, version: __VERSION__ };
     if (config.mode === 'stdio') {
       await createServer(deps).connect(new StdioServerTransport());
       break;

@@ -1,4 +1,4 @@
-import { chartRange, legName, payoffSeries, scenarioMatrix, type PayoffSeries } from '../../web/src/features/builder/logic';
+import { bookPnlAt, chartRange, legName, payoffSeries, scenarioMatrix, type PayoffSeries } from '../../web/src/features/builder/logic';
 import { encodeSharedBook } from '../../web/src/features/builder/share';
 import { expiryTime, isFloorQuote, MIN_QTY, type ChainRow, type Underlying } from '../../web/src/lib/options';
 import {
@@ -157,6 +157,8 @@ export interface BookReport {
   pop: { prob: number | null; method: 'svi' | 'flat_lognormal' };
   measuredAt: string;
   payoff: PayoffSeries;
+  /** The curve the chart draws: a finer grid that also holds every strike and breakeven in range, so kinks are exact. */
+  chart: PayoffSeries;
   scenario: number[][];
 }
 
@@ -169,12 +171,18 @@ export function reportBook(book: Book, now: number, points: number): BookReport 
   const [lo, hi] = chartRange(value.spot, value.active, analysis.breakevens);
   const slice = m.byExpiry.get(first.o.expiration)?.slice();
   const skewed = slice && isDensitySlice(slice) ? analyze(value.active, value.spot, value.linear, now, (S) => belowProb(slice, S)) : null;
+  const inRange = (x: number) => x > lo && x < hi;
+  const xs = [
+    ...new Set([...Array.from({ length: 161 }, (_, i) => lo + ((hi - lo) * i) / 160), ...value.active.map((l) => l.o.strike).filter(inRange), ...analysis.breakevens.filter(inRange)]),
+  ].sort((a, b) => a - b);
+  const at = (S: number, t: number) => bookPnlAt(value.active, S, { spot: value.spot, at: t, ivShift: 0 }, value.linear);
   return {
     value,
     analysis,
     pop: skewed ? { prob: skewed.pop, method: 'svi' } : { prob: analysis.pop, method: 'flat_lognormal' },
     measuredAt: first.o.expiration,
     payoff: payoffSeries(value.active, value.linear, value.spot, now, analysis.horizon, 0, lo, hi, points - 1),
+    chart: { xs, expiry: xs.map((S) => at(S, analysis.horizon)), today: xs.map((S) => at(S, now)) },
     scenario: scenarioMatrix(value.active, value.spot, now, value.linear),
   };
 }

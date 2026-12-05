@@ -3,6 +3,7 @@ import { cdf, lognormal, priceAtSigmas } from '../../../web/src/features/builder
 import { normCdf } from '../../../web/src/lib/black76';
 import { expiryLabel, pct } from '../../../web/src/lib/format';
 import { belowProb, isDensitySlice, isExtrapolated, quantile } from '../../../web/src/vol/density';
+import { densityChart } from '../chart/charts';
 import { defineTool, dollars, expiryRef, fail, iv, prob, toDays, usd, warn, zExpiryInput, zExpiryRef, zIv, zPriceUsd, zUnderlying, type Warning } from '../contract';
 import { findExpiry, YEAR_MS, type ExpiryMarket } from '../market';
 
@@ -104,6 +105,16 @@ export const getImpliedDistribution = defineTool({
         levels,
       },
       warnings,
+      charts: [
+        densityChart({
+          title: `${input.underlying} implied distribution at ${expiryLabel(s.code)} (${how})`,
+          below: dist.below,
+          forward: s.forward,
+          median: dist.median,
+          range: dist.range,
+          levels: levels.map((l) => ({ level: l.level_usd, below: l.below_prob })),
+        }),
+      ],
     };
   },
 });
