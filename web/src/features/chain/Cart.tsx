@@ -136,7 +136,7 @@ function LegRow({ l, selected, unit, onFocusLeg }: { l: PricedLeg; selected: boo
   const label = `${expiryShort(o.expiration)} ${int(o.strike)} ${kind}`;
   const prem = (usd: number) => (unit === 'coin' ? coin(usd / o.underlying_price) : price(usd, o.underlying));
   return (
-    <tr aria-current={selected ? 'true' : undefined} className={cx('group border-b border-line/60 align-top', selected && 'bg-raised shadow-[inset_2px_0_0_var(--accent)]')}>
+    <tr aria-current={selected ? 'true' : undefined} className={cx('od-row-in group border-b border-line/60 align-top', selected && 'bg-raised shadow-[inset_2px_0_0_var(--accent)]')}>
       <td colSpan={4} className="px-2 py-1">
         <div className="flex h-6 items-center gap-1.5">
           <button

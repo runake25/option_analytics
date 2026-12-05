@@ -19,9 +19,10 @@ export function Toast() {
   if (!toast) return null;
   return (
     <div
+      key={toast.id}
       role="status"
       aria-live="polite"
-      className="fixed bottom-9 left-1/2 z-50 flex max-w-[min(560px,92vw)] -translate-x-1/2 items-center gap-3 rounded-md border border-line-strong bg-pop py-1.5 pr-1.5 pl-3 text-[13px] shadow-pop max-md:bottom-16"
+      className="od-pop-in fixed bottom-9 left-1/2 z-50 flex max-w-[min(560px,92vw)] -translate-x-1/2 items-center gap-3 rounded-md border border-line-strong bg-pop py-1.5 pr-1.5 pl-3 text-[13px] shadow-pop max-md:bottom-16"
     >
       <span className="truncate">{toast.text}</span>
       {toast.undo && (
