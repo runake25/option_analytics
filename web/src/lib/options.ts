@@ -237,14 +237,16 @@ export interface ParsedQuery {
  */
 export function parseQuery(q: string): ParsedQuery {
   const out: ParsedQuery = { text: [] };
-  for (const raw of q.trim().toUpperCase().split(/[\s,]+/).filter(Boolean)) {
+  // "70,000" is one strike, so drop thousands separators before splitting on whitespace and stray commas.
+  const flat = q.trim().toUpperCase().replace(/(\d),(?=\d{3}(?!\d))/g, '$1');
+  for (const raw of flat.split(/[\s,]+/).filter(Boolean)) {
     const tok = raw.replace(/^\$/, '');
     if (tok === 'BTC' || tok === 'ETH') out.underlying = tok;
     else if (['C', 'CALL', 'CALLS'].includes(tok)) out.type = 'call';
     else if (['P', 'PUT', 'PUTS'].includes(tok)) out.type = 'put';
     else if (['ATM', 'ITM', 'OTM'].includes(tok)) out.moneyness = tok as ParsedQuery['moneyness'];
     else if (/^\d+(\.\d+)?K$/.test(tok)) out.strike = parseFloat(tok) * 1000;
-    else if (/^\d{3,}$/.test(tok.replace(/,/g, ''))) out.strike = Number(tok.replace(/,/g, ''));
+    else if (/^\d{3,}$/.test(tok)) out.strike = Number(tok);
     else if (/^(\d{1,2})?[A-Z]{3}(\d{2})?$/.test(tok) && MONTHS.includes(tok.replace(/\d/g, ''))) out.expiry = tok;
     else if (MONTH_NAMES.includes(tok)) out.expiry = tok.slice(0, 3);
     else out.text.push(tok);
@@ -259,8 +261,9 @@ function moneynessOf(o: OptionData): 'ATM' | 'ITM' | 'OTM' {
 }
 
 function expiryMatches(code: string, want: string): boolean {
-  // "DEC" matches any December expiry; "25DEC" and "25DEC26" match from the start.
+  // "DEC" matches any December expiry, "DEC26" that month and year; "25DEC" and "25DEC26" match from the start.
   if (/^[A-Z]{3}$/.test(want)) return code.slice(-5, -2) === want;
+  if (/^[A-Z]{3}\d{2}$/.test(want)) return code.slice(-5) === want;
   return code.startsWith(want);
 }
 
@@ -280,8 +283,9 @@ export function searchOptions(options: OptionData[], q: ParsedQuery): OptionData
     }
     scored.push({ o, dist, liq: liquidityScore(o) });
   }
-  // Bucket strike distance so "70k" shows 70,000 first but still ranks by liquidity within a bucket.
-  scored.sort((a, b) => Math.round(a.dist * 50) - Math.round(b.dist * 50) || b.liq - a.liq);
+  // The exact strike ranks first; the rest bucket by distance (2% steps) and rank by liquidity within a bucket.
+  const rank = (dist: number) => (dist === 0 ? 0 : 1 + Math.round(dist * 50));
+  scored.sort((a, b) => rank(a.dist) - rank(b.dist) || b.liq - a.liq);
   return scored.map((s) => s.o);
 }
 

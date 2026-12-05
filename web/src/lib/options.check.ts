@@ -1,7 +1,4 @@
-/* Audit checks for the chain search and expiry parsing. Run:
- *   npx esbuild src/lib/options.check.ts --bundle --platform=node --outfile=/tmp/optionscheck.js && node /tmp/optionscheck.js
- * Each test is named after its finding in .audit/findings-webmath.md and fails until the bug is fixed.
- */
+/* Chain search parsing and ranking, and expiry-code parsing. */
 import type { OptionData } from '../types';
 import { parseExpiry } from './expiry';
 import { parseQuery, searchOptions } from './options';
@@ -49,7 +46,7 @@ function opt(strike: number, type: 'call' | 'put', over: Partial<OptionData> = {
   };
 }
 
-test('webmath-07: a thousands-separated strike ("70,000") is read as one strike', () => {
+test('a thousands-separated strike ("70,000") is read as one strike', () => {
   // parseQuery has code for it (tok.replace(/,/g, '')) but the tokenizer splits on commas first.
   const q = parseQuery('btc 70,000 call dec');
   expect(q.strike === 70_000 && q.text.length === 0, `got strike ${q.strike}, leftover text ${JSON.stringify(q.text)}; "70" would then match every contract name containing "70"`);
@@ -57,13 +54,13 @@ test('webmath-07: a thousands-separated strike ("70,000") is read as one strike'
   expect(e.strike === 2000 && e.text.length === 0, `"eth 2,000" gave strike ${e.strike}, text ${JSON.stringify(e.text)}`);
 });
 
-test('webmath-08: a month-plus-year query ("dec26") finds the December 2026 contracts', () => {
+test('a month-plus-year query ("dec26") finds the December 2026 contracts', () => {
   const list = [opt(70_000, 'call'), opt(70_000, 'put'), opt(70_000, 'call', {}, '26MAR27')];
   const hits = searchOptions(list, parseQuery('btc dec26')).map((o) => o.instrument_name);
   expect(hits.length === 2 && hits.every((n) => n.includes('25DEC26')), `"btc dec26" returned ${JSON.stringify(hits)}, expected both 25DEC26 contracts`);
 });
 
-test('webmath-09: the exact strike ranks first even when a neighbour within 1% is more liquid', () => {
+test('the exact strike ranks first even when a neighbour within 1% is more liquid', () => {
   // searchOptions documents "exact strike first, then most liquid", but buckets distance in 2% steps.
   const exact = opt(70_000, 'call', { open_interest: 1, volume_usd: 0 });
   const busier = opt(70_500, 'call', { open_interest: 500, volume_usd: 50_000 });
@@ -71,7 +68,7 @@ test('webmath-09: the exact strike ranks first even when a neighbour within 1% i
   expect(hits[0]?.strike === 70_000, `first hit is ${hits[0]?.strike}; the 70,000 contract that was asked for is ranked ${hits.findIndex((o) => o.strike === 70_000) + 1}`);
 });
 
-test('webmath-10: parseExpiry rejects calendar dates that do not exist', () => {
+test('parseExpiry rejects calendar dates that do not exist', () => {
   for (const code of ['31FEB26', '30FEB26', '0DEC26', '32DEC26', '31APR26']) {
     const d = parseExpiry(code);
     expect(d === null, `${code} parsed as ${d?.toISOString()}; the date rolls into another month instead of being rejected`);

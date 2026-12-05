@@ -5,6 +5,7 @@ const num1 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 
 /** "$1,234.56" for small values, "$12,345" once the cents stop mattering. */
 export function money(v: number, opts: { sign?: boolean } = {}): string {
+  if (Number.isNaN(v)) return '—';
   if (!Number.isFinite(v)) return v > 0 ? 'Unlimited' : '−Unlimited';
   const abs = Math.abs(v);
   const body = abs >= 10_000 ? usd0.format(abs) : usd2.format(abs);
@@ -14,12 +15,15 @@ export function money(v: number, opts: { sign?: boolean } = {}): string {
 }
 
 export function moneyCompact(v: number): string {
-  return `$${compact.format(v)}`;
+  if (Number.isNaN(v)) return '—';
+  const body = compact.format(Math.abs(v));
+  return `${v < 0 && body !== '0' ? '−' : ''}$${body}`;
 }
 
 /** "1.2K", "35", "0.5" — for contract counts and volumes in tight cells. */
 export function compactQty(v: number): string {
-  return v < 1000 ? num1.format(v) : compact.format(v);
+  // Decide on the rounded value, so 999.96 (which prints "1,000" at one decimal) reads "1K" like 1000 does.
+  return Math.abs(Math.round(v * 10) / 10) < 1000 ? num1.format(v) : compact.format(v);
 }
 
 /**
@@ -67,7 +71,7 @@ export function int(v: number): string {
 
 /** "12.3%", with a true minus, and "0.0%" rather than "−0.0%". */
 export function pct(v: number, digits = 1): string {
-  return `${fixed(v, digits)}%`;
+  return Number.isFinite(v) ? `${fixed(v, digits)}%` : '—';
 }
 
 /** Explicit sign at fixed decimals ("+1.25", "−0.40"); a value that rounds to zero is "0.00". */
@@ -76,6 +80,7 @@ export function signed(v: number, digits = 2): string {
 }
 
 export function dte(days: number): string {
+  if (!Number.isFinite(days)) return '—';
   if (days < 1) return `${Math.max(0, Math.round(days * 24))}h`;
   return `${Math.floor(days)}d`;
 }
