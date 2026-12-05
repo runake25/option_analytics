@@ -352,7 +352,7 @@ func (s *WSServer) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	client := &WSClient{
 		conn:       conn,
-		send:       make(chan *websocket.PreparedMessage, 128), // ~13s of 100ms batches
+		send:       make(chan *websocket.PreparedMessage, 512), // ~13s of batches at the 25ms floor
 		server:     s,
 		closedChan: make(chan struct{}),
 		ctx:        ctx,

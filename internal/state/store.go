@@ -74,6 +74,7 @@ type Store struct {
 	dirty        map[string]struct{}
 	removed      map[string]struct{}
 	indexChanged bool
+	changed      chan struct{} // capacity 1: a token means Drain has something to return
 	lastData     time.Time
 	now          func() time.Time
 }
@@ -84,6 +85,7 @@ func New() *Store {
 		index:   make(map[string]float64),
 		dirty:   make(map[string]struct{}),
 		removed: make(map[string]struct{}),
+		changed: make(chan struct{}, 1),
 		now:     time.Now,
 	}
 }
@@ -152,6 +154,7 @@ func (s *Store) ApplyIndex(currency string, price float64, ts int64) {
 	if s.index[currency] != price {
 		s.index[currency] = price
 		s.indexChanged = true
+		s.signalLocked()
 	}
 	s.touchLocked(ts)
 	s.mu.Unlock()
@@ -361,11 +364,27 @@ func (s *Store) removeLocked(name string) {
 	delete(s.entries, name)
 	delete(s.dirty, name)
 	s.removed[name] = struct{}{}
+	s.signalLocked()
 }
 
 func (s *Store) markDirtyLocked(name string) {
 	s.dirty[name] = struct{}{}
+	s.signalLocked()
 }
+
+// signalLocked wakes the publisher without ever blocking a writer: if a token
+// is already waiting, the publisher will see this change in the same Drain.
+func (s *Store) signalLocked() {
+	select {
+	case s.changed <- struct{}{}:
+	default:
+	}
+}
+
+// Changed delivers a token when changes are pending. After a receive, call
+// Drain; one token can cover many changes, and a token may arrive for changes
+// an earlier Drain already took, so an empty Drain is normal.
+func (s *Store) Changed() <-chan struct{} { return s.changed }
 
 func (s *Store) touchLocked(tsMillis int64) {
 	if t := time.UnixMilli(tsMillis); t.After(s.lastData) {

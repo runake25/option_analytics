@@ -57,7 +57,7 @@ services:
       - MAX_STRIKE_DISTANCE=0
       - UNIVERSE_REFRESH=10m
       - FEED_SHARDS=4
-      - PUBLISH_INTERVAL=100ms
+      - PUBLISH_INTERVAL=25ms
       - MODEL_INTERVAL=15s
     depends_on:
       redis:

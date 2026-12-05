@@ -64,3 +64,67 @@ func TestFlushAssignsConsecutiveSeqAndStableEpoch(t *testing.T) {
 		t.Fatalf("metrics seq/epoch = %v/%v", m["last_seq"], m["epoch"])
 	}
 }
+
+type stamped struct {
+	at  time.Time
+	msg []byte
+}
+
+func TestRunFlushesPromptlyThenCoalescesWithinTheMinInterval(t *testing.T) {
+	const interval = 200 * time.Millisecond
+	store := state.New()
+	out := make(chan stamped, 16)
+	p := NewPublisher(store, nil, func(b []byte) { out <- stamped{time.Now(), b} }, interval)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go p.Run(ctx)
+
+	// Idle store: nothing is published.
+	select {
+	case m := <-out:
+		t.Fatalf("batch with no changes: %s", m.msg)
+	case <-time.After(interval + 50*time.Millisecond):
+	}
+
+	// The first change goes out well before one interval has passed.
+	t0 := time.Now()
+	store.ApplyIndex("BTC", 100, 1)
+	first := recv(t, out)
+	if d := first.at.Sub(t0); d > interval/2 {
+		t.Fatalf("first change took %v to publish, want prompt (interval %v)", d, interval)
+	}
+
+	// A burst right after is held until the interval since the last flush, and
+	// goes out as one batch carrying the latest values.
+	for i := 1; i <= 5; i++ {
+		store.ApplyIndex("BTC", float64(100+i), 1)
+		store.ApplyIndex("ETH", float64(10+i), 1)
+	}
+	second := recv(t, out)
+	if gap := second.at.Sub(first.at); gap < interval-20*time.Millisecond {
+		t.Fatalf("batches %v apart, want at least ~%v", gap, interval)
+	}
+	var b Batch
+	if err := json.Unmarshal(second.msg, &b); err != nil {
+		t.Fatal(err)
+	}
+	if b.Seq != 2 || b.Index["BTC"] != 105 || b.Index["ETH"] != 15 {
+		t.Fatalf("second batch should coalesce the burst: %+v", b)
+	}
+	select {
+	case m := <-out:
+		t.Fatalf("burst was split into several batches: %s", m.msg)
+	case <-time.After(interval + 50*time.Millisecond):
+	}
+}
+
+func recv(t *testing.T, ch <-chan stamped) stamped {
+	t.Helper()
+	select {
+	case m := <-ch:
+		return m
+	case <-time.After(2 * time.Second):
+		t.Fatal("no batch published")
+		return stamped{}
+	}
+}

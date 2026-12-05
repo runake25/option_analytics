@@ -1,6 +1,9 @@
-// Package live turns store changes into one batched update per interval.
+// Package live turns store changes into batched updates, at most one per interval.
 //
-// Each tick it drains the store and, in a single Redis pipeline:
+// A batch goes out as soon as the store has changes and the interval since the
+// previous batch has passed, so an idle chain costs nothing and a quiet moment
+// is not delayed by a timer. Each flush drains the store and, in a single Redis
+// pipeline:
 //   - HSETs the changed options into the options:latest hash (warm-restart state),
 //   - HDELs instruments that expired or left the universe,
 //   - PUBLISHes one "batch" message that every backend /ws hub fans out.
@@ -63,17 +66,28 @@ func NewPublisher(store *state.Store, rdb *redis.Client, local func([]byte), int
 	return &Publisher{store: store, rdb: rdb, local: local, interval: interval, epoch: time.Now().UnixMilli()}
 }
 
-// Run publishes until ctx is cancelled.
+// Run publishes until ctx is cancelled. It waits for the store to signal a
+// change, sleeps out whatever is left of the minimum interval since the last
+// flush (changes keep accumulating meanwhile), then flushes.
 func (p *Publisher) Run(ctx context.Context) {
-	t := time.NewTicker(p.interval)
-	defer t.Stop()
+	var last time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
-			p.flush(ctx)
+		case <-p.store.Changed():
 		}
+		if wait := p.interval - time.Since(last); wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+		last = time.Now()
+		p.flush(ctx)
 	}
 }
 

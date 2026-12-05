@@ -53,7 +53,8 @@ func main() {
 		UniverseRefresh:   envDuration("UNIVERSE_REFRESH", 10*time.Minute),
 		Shards:            envInt("FEED_SHARDS", 4),
 	}
-	publishInterval := envDuration("PUBLISH_INTERVAL", 100*time.Millisecond)
+	// The minimum gap between batches: a batch goes out as soon as there are changes.
+	publishInterval := envDuration("PUBLISH_INTERVAL", 25*time.Millisecond)
 	persistInterval := envDuration("PERSIST_INTERVAL", time.Minute)
 	logger.Log.Info("Starting Crypto Options Analytics Platform",
 		zap.Strings("currencies", cfg.Currencies),
