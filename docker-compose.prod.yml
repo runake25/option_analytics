@@ -6,7 +6,7 @@ services:
     # history query cache), so persistence is off: no AOF rewrites, no RDB dumps.
     command: >
       redis-server
-      --maxmemory 64mb
+      --maxmemory 256mb
       --maxmemory-policy allkeys-lru
       --appendonly no
       --save ""
@@ -20,19 +20,20 @@ services:
     deploy:
       resources:
         limits:
-          memory: 96M
+          memory: 384M
 
   timescaledb:
-    image: timescale/timescaledb:latest-pg16
+    # Pinned: a pg_restore must run on the same TimescaleDB version that made the dump.
+    image: timescale/timescaledb:2.32.0-pg16
     restart: unless-stopped
-    # Sized for a 1 GB host. Flags apply on every start, unlike initdb args.
+    # Sized for an 8 GB, 4-core host. Flags apply on every start, unlike initdb args.
     command: >
       postgres
-      -c shared_buffers=64MB
-      -c effective_cache_size=192MB
-      -c work_mem=4MB
-      -c maintenance_work_mem=32MB
-      -c max_connections=30
+      -c shared_buffers=1GB
+      -c effective_cache_size=4GB
+      -c work_mem=16MB
+      -c maintenance_work_mem=256MB
+      -c max_connections=50
       -c max_worker_processes=8
       -c timescaledb.max_background_workers=4
       -c random_page_cost=1.1
@@ -40,7 +41,7 @@ services:
       - POSTGRES_USER=${POSTGRES_USER:-postgres}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
       - POSTGRES_DB=${POSTGRES_DB:-crypto_options_db}
-      - TS_TUNE_MEMORY=384MB
+      - TS_TUNE_MEMORY=2GB
     volumes:
       - timescaledb-data:/var/lib/postgresql/data
       # Only SQL files run on first init. Mounting the whole ./scripts directory
@@ -59,7 +60,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 384M
+          memory: 2G
 
   backend:
     build:
@@ -73,10 +74,12 @@ services:
       - REDIS_URL=redis:6379
       - TIMESCALEDB_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@timescaledb:5432/${POSTGRES_DB:-crypto_options_db}?sslmode=disable
       - CURRENCIES=${CURRENCIES:-BTC,ETH}
-      - EXPIRY_MONTHS=${EXPIRY_MONTHS:-6}
-      - MAX_STRIKE_DISTANCE=${MAX_STRIKE_DISTANCE:-0.4}
-      - POLL_INTERVAL=${POLL_INTERVAL:-10s}
-      - PUBLISH_INTERVAL=${PUBLISH_INTERVAL:-1s}
+      - EXPIRY_MONTHS=${EXPIRY_MONTHS:-0}
+      - MAX_STRIKE_DISTANCE=${MAX_STRIKE_DISTANCE:-0}
+      - UNIVERSE_REFRESH=${UNIVERSE_REFRESH:-10m}
+      - FEED_SHARDS=${FEED_SHARDS:-4}
+      - PUBLISH_INTERVAL=${PUBLISH_INTERVAL:-25ms}
+      - MODEL_INTERVAL=${MODEL_INTERVAL:-15s}
       - PERSIST_INTERVAL=${PERSIST_INTERVAL:-60s}
     depends_on:
       redis:
@@ -93,7 +96,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 256M
+          memory: 1G
 
   frontend:
     build:

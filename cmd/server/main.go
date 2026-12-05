@@ -34,6 +34,9 @@ import (
 
 var serverStartTime = time.Now()
 
+// restCacheTTL bounds how often an identical REST response is re-encoded.
+const restCacheTTL = time.Second
+
 func main() {
 	if err := logger.Init(os.Getenv("ENV") != "production"); err != nil {
 		log.Fatalf("logger: %v", err)
@@ -45,16 +48,17 @@ func main() {
 
 	cfg := feed.Config{
 		Currencies:        envList("CURRENCIES", "BTC,ETH"),
-		ExpiryMonths:      envInt("EXPIRY_MONTHS", 6),
-		MaxStrikeDistance: envFloat("MAX_STRIKE_DISTANCE", 0.4),
-		PollInterval:      envDuration("POLL_INTERVAL", 10*time.Second),
-		UniverseRefresh:   envDuration("UNIVERSE_REFRESH", time.Hour),
+		ExpiryMonths:      envInt("EXPIRY_MONTHS", 0),
+		MaxStrikeDistance: envFloat("MAX_STRIKE_DISTANCE", 0),
+		UniverseRefresh:   envDuration("UNIVERSE_REFRESH", 10*time.Minute),
+		Shards:            envInt("FEED_SHARDS", 4),
 	}
-	publishInterval := envDuration("PUBLISH_INTERVAL", time.Second)
+	// The minimum gap between batches: a batch goes out as soon as there are changes.
+	publishInterval := envDuration("PUBLISH_INTERVAL", 25*time.Millisecond)
 	persistInterval := envDuration("PERSIST_INTERVAL", time.Minute)
 	logger.Log.Info("Starting Crypto Options Analytics Platform",
 		zap.Strings("currencies", cfg.Currencies),
-		zap.Duration("poll_interval", cfg.PollInterval),
+		zap.Int("feed_shards", cfg.Shards),
 		zap.Duration("publish_interval", publishInterval),
 		zap.Duration("persist_interval", persistInterval))
 
@@ -124,7 +128,7 @@ func main() {
 	}
 
 	// --- Bates model calibration (background, never blocks the live path) -------
-	calibrator := model.NewCalibrator(store, []string{"BTC", "ETH"}, envDuration("MODEL_INTERVAL", time.Minute))
+	calibrator := model.NewCalibrator(store, []string{"BTC", "ETH"}, envDuration("MODEL_INTERVAL", 15*time.Second))
 	go calibrator.Run(ctx)
 
 	// --- HTTP ------------------------------------------------------------------
@@ -191,9 +195,9 @@ func main() {
 
 	router.HandleFunc("/ws", wsServer.HandleWebSocket)
 
-	// Live data changes once per publish interval, so caching responses for that
-	// long serves identical bytes while bounding work under load.
-	router.Use(api.CacheMiddleware(api.NewResponseCache(publishInterval)))
+	// Live data changes every publish interval, but a full /api/options is ~760 KB
+	// to encode, so REST responses are cached for a fixed second.
+	router.Use(api.CacheMiddleware(api.NewResponseCache(restCacheTTL)))
 	router.Use(api.CORSMiddleware)
 
 	if os.Getenv("ENABLE_PPROF") == "true" {

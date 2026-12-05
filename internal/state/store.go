@@ -27,28 +27,54 @@ const maxIVPerTick = 2.0
 // Deribit's option tick size, in coin (BTC and ETH options both quote to 0.0001).
 const priceTick = 0.0001
 
-// MarkPrice is one entry from Deribit's markprice.options.{index} channel.
-type MarkPrice struct {
+// Ticker is the payload of Deribit's ticker.{instrument}.100ms channel, reduced
+// to the fields the store keeps. Prices are in coin, mark_iv is in percent, and
+// an empty side of the book arrives as price 0 and amount 0.
+type Ticker struct {
+	InstrumentName  string  `json:"instrument_name"`
+	Timestamp       int64   `json:"timestamp"` // exchange time, unix ms
+	MarkPrice       float64 `json:"mark_price"`
+	MarkIV          float64 `json:"mark_iv"`
+	BestBidPrice    float64 `json:"best_bid_price"`
+	BestBidAmount   float64 `json:"best_bid_amount"`
+	BestAskPrice    float64 `json:"best_ask_price"`
+	BestAskAmount   float64 `json:"best_ask_amount"`
+	UnderlyingPrice float64 `json:"underlying_price"` // forward the option is priced off
+	OpenInterest    float64 `json:"open_interest"`
+	Stats           struct {
+		VolumeUSD float64 `json:"volume_usd"`
+	} `json:"stats"`
+}
+
+// Quote is the payload of Deribit's real-time quote.{instrument} channel: the
+// best bid and ask, unaggregated. An empty side arrives as price 0 and amount 0
+// (or null, which decodes to the same).
+type Quote struct {
 	InstrumentName string  `json:"instrument_name"`
-	MarkPrice      float64 `json:"mark_price"`
-	IV             float64 `json:"iv"` // decimal: 0.65 = 65%
-	Timestamp      int64   `json:"timestamp"`
+	Timestamp      int64   `json:"timestamp"` // exchange time, unix ms
+	BestBidPrice   float64 `json:"best_bid_price"`
+	BestBidAmount  float64 `json:"best_bid_amount"`
+	BestAskPrice   float64 `json:"best_ask_price"`
+	BestAskAmount  float64 `json:"best_ask_amount"`
 }
 
 type entry struct {
-	opt             types.OptionState
-	underlyingIndex string // future the option is priced off, e.g. "BTC-25DEC26"
+	opt types.OptionState
+	// quoteTS is the exchange time of the quotes now in opt. Tickers and quote
+	// messages both carry quotes and can arrive out of order across connections;
+	// the newest exchange time wins, never the latest arrival.
+	quoteTS int64
 }
 
 // Store is safe for concurrent use.
 type Store struct {
 	mu           sync.RWMutex
 	entries      map[string]*entry
-	basis        map[string]float64 // underlying index -> forward / spot index
 	index        map[string]float64 // "BTC" -> spot index price
 	dirty        map[string]struct{}
 	removed      map[string]struct{}
 	indexChanged bool
+	changed      chan struct{} // capacity 1: a token means Drain has something to return
 	lastData     time.Time
 	now          func() time.Time
 }
@@ -56,10 +82,10 @@ type Store struct {
 func New() *Store {
 	return &Store{
 		entries: make(map[string]*entry),
-		basis:   make(map[string]float64),
 		index:   make(map[string]float64),
 		dirty:   make(map[string]struct{}),
 		removed: make(map[string]struct{}),
+		changed: make(chan struct{}, 1),
 		now:     time.Now,
 	}
 }
@@ -128,27 +154,24 @@ func (s *Store) ApplyIndex(currency string, price float64, ts int64) {
 	if s.index[currency] != price {
 		s.index[currency] = price
 		s.indexChanged = true
+		s.signalLocked()
 	}
 	s.touchLocked(ts)
 	s.mu.Unlock()
 }
 
-// ApplyBookSummary applies a full REST snapshot: quotes, open interest, volume,
-// and the forward basis for each expiry.
+// ApplyBookSummary applies a full REST snapshot: quotes, open interest, volume
+// and the forward of each option. Only the bootstrap load uses it.
 func (s *Store) ApplyBookSummary(rows []deribit.BookSummary) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range rows {
 		r := &rows[i]
-		if r.UnderlyingIndex != "" && r.UnderlyingPrice > 0 && r.EstimatedDeliveryPrice > 0 {
-			s.basis[r.UnderlyingIndex] = r.UnderlyingPrice / r.EstimatedDeliveryPrice
-		}
 		e, ok := s.entries[r.InstrumentName]
 		if !ok {
 			continue
 		}
 		o := &e.opt
-		e.underlyingIndex = r.UnderlyingIndex
 		o.BidPrice, o.AskPrice = r.BidPrice, r.AskPrice
 		o.OpenInterest, o.VolumeUSD = r.OpenInterest, r.VolumeUSD
 		if r.UnderlyingPrice > 0 {
@@ -166,8 +189,8 @@ func (s *Store) ApplyBookSummary(rows []deribit.BookSummary) {
 	}
 }
 
-// quoteIVLocked solves bid/ask IV against the forward and clock of the snapshot
-// that delivered the quotes, so spot ticks between polls do not move them.
+// quoteIVLocked solves bid/ask IV against the forward and clock of the update
+// that delivered the quotes, so spot ticks between updates do not move them.
 func (s *Store) quoteIVLocked(e *entry, forward float64) {
 	o := &e.opt
 	o.BidIV, o.AskIV = 0, 0
@@ -184,27 +207,61 @@ func (s *Store) quoteIVLocked(e *entry, forward float64) {
 	o.AskIV = compute.ImpliedVol(o.AskPrice*forward, forward, o.Strike, T, isCall) * 100
 }
 
-// ApplyMarkPrices applies a streaming mark/IV update. The forward is refreshed
-// from the live spot index times the last known basis for the option's expiry.
-func (s *Store) ApplyMarkPrices(currency string, items []MarkPrice) {
+// ApplyTicker applies one option's streaming ticker: mark, IV, quotes and sizes,
+// the forward, open interest and volume. Greeks and bid/ask IV are re-derived
+// from that same forward, so every field of the option is from one instant.
+func (s *Store) ApplyTicker(t *Ticker) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	spot := s.index[currency]
-	for i := range items {
-		it := &items[i]
-		e, ok := s.entries[it.InstrumentName]
-		if !ok || it.MarkPrice <= 0 {
-			continue
-		}
-		o := &e.opt
-		o.MarkPrice, o.MarkIV = it.MarkPrice, it.IV*100
-		if b := s.basis[e.underlyingIndex]; b > 0 && spot > 0 {
-			o.UnderlyingPrice = spot * b
-		}
-		o.Timestamp = time.UnixMilli(it.Timestamp).UTC()
-		s.touchLocked(it.Timestamp)
-		s.recomputeLocked(e)
+	e, ok := s.entries[t.InstrumentName]
+	if !ok || t.MarkPrice <= 0 {
+		return
 	}
+	o := &e.opt
+	o.MarkPrice, o.MarkIV = t.MarkPrice, t.MarkIV
+	if t.Timestamp >= e.quoteTS {
+		e.quoteTS = t.Timestamp
+		o.BidPrice, o.BidSize = t.BestBidPrice, sideSize(t.BestBidPrice, t.BestBidAmount)
+		o.AskPrice, o.AskSize = t.BestAskPrice, sideSize(t.BestAskPrice, t.BestAskAmount)
+	}
+	o.OpenInterest, o.VolumeUSD = t.OpenInterest, t.Stats.VolumeUSD
+	if t.UnderlyingPrice > 0 {
+		o.UnderlyingPrice = t.UnderlyingPrice
+	}
+	if t.Timestamp > 0 {
+		o.Timestamp = time.UnixMilli(t.Timestamp).UTC()
+		s.touchLocked(t.Timestamp)
+	}
+	s.recomputeLocked(e)
+	s.quoteIVLocked(e, o.UnderlyingPrice)
+}
+
+// ApplyQuote applies a real-time best bid/ask. It is ignored when the option's
+// quotes already come from a later exchange time, so a stale ticker or a quote
+// that overtook a newer one on another connection cannot move quotes backwards.
+// Bid/ask IV is re-solved on the option's current forward and mark IV.
+func (s *Store) ApplyQuote(q *Quote) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.entries[q.InstrumentName]
+	if !ok || q.Timestamp < e.quoteTS {
+		return
+	}
+	e.quoteTS = q.Timestamp
+	o := &e.opt
+	o.BidPrice, o.BidSize = q.BestBidPrice, sideSize(q.BestBidPrice, q.BestBidAmount)
+	o.AskPrice, o.AskSize = q.BestAskPrice, sideSize(q.BestAskPrice, q.BestAskAmount)
+	s.touchLocked(q.Timestamp)
+	s.quoteIVLocked(e, o.UnderlyingPrice)
+	s.markDirtyLocked(o.InstrumentName)
+}
+
+// sideSize is the resting size of one side, 0 when that side is empty.
+func sideSize(price, amount float64) float64 {
+	if price <= 0 {
+		return 0
+	}
+	return amount
 }
 
 // PruneExpired drops instruments that have reached expiry.
@@ -307,7 +364,27 @@ func (s *Store) removeLocked(name string) {
 	delete(s.entries, name)
 	delete(s.dirty, name)
 	s.removed[name] = struct{}{}
+	s.signalLocked()
 }
+
+func (s *Store) markDirtyLocked(name string) {
+	s.dirty[name] = struct{}{}
+	s.signalLocked()
+}
+
+// signalLocked wakes the publisher without ever blocking a writer: if a token
+// is already waiting, the publisher will see this change in the same Drain.
+func (s *Store) signalLocked() {
+	select {
+	case s.changed <- struct{}{}:
+	default:
+	}
+}
+
+// Changed delivers a token when changes are pending. After a receive, call
+// Drain; one token can cover many changes, and a token may arrive for changes
+// an earlier Drain already took, so an empty Drain is normal.
+func (s *Store) Changed() <-chan struct{} { return s.changed }
 
 func (s *Store) touchLocked(tsMillis int64) {
 	if t := time.UnixMilli(tsMillis); t.After(s.lastData) {
@@ -353,5 +430,5 @@ func (s *Store) recomputeLocked(e *entry) {
 			o.PriceDeviationPct = o.PriceDeviationAbs / o.TheoreticalPrice * 100
 		}
 	}
-	s.dirty[o.InstrumentName] = struct{}{}
+	s.markDirtyLocked(o.InstrumentName)
 }

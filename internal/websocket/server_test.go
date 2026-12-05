@@ -3,9 +3,11 @@ package websocket
 import (
 	"bytes"
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,9 +18,18 @@ import (
 
 func newTestClient(bufferSize int) *WSClient {
 	return &WSClient{
-		send:       make(chan []byte, bufferSize),
+		send:       make(chan *websocket.PreparedMessage, bufferSize),
 		closedChan: make(chan struct{}),
 	}
+}
+
+func prepared(t *testing.T, payload string) *websocket.PreparedMessage {
+	t.Helper()
+	pm, err := websocket.NewPreparedMessage(websocket.TextMessage, []byte(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pm
 }
 
 // TestWSClientEnqueueKeepsNewest verifies the bounded queue drops the OLDEST
@@ -26,22 +37,23 @@ func newTestClient(bufferSize int) *WSClient {
 // is never disconnected for being slow.
 func TestWSClientEnqueueKeepsNewest(t *testing.T) {
 	client := newTestClient(2)
+	a, b, c := prepared(t, "a"), prepared(t, "b"), prepared(t, "c")
 
-	if !client.enqueue([]byte("a")) {
+	if !client.enqueue(a) {
 		t.Fatal("expected first enqueue to succeed")
 	}
-	if !client.enqueue([]byte("b")) {
+	if !client.enqueue(b) {
 		t.Fatal("expected second enqueue to succeed")
 	}
-	if !client.enqueue([]byte("c")) {
+	if !client.enqueue(c) {
 		t.Fatal("expected enqueue to succeed by evicting the oldest message")
 	}
 
-	if got := string(<-client.send); got != "b" {
-		t.Fatalf("expected oldest message to be dropped, first queued message = %q", got)
+	if got := <-client.send; got != b {
+		t.Fatal("expected oldest message to be dropped, first queued message is not b")
 	}
-	if got := string(<-client.send); got != "c" {
-		t.Fatalf("expected newest message to be kept, second queued message = %q", got)
+	if got := <-client.send; got != c {
+		t.Fatal("expected newest message to be kept, second queued message is not c")
 	}
 	if client.droppedMessages != 1 {
 		t.Fatalf("expected 1 dropped message, got %d", client.droppedMessages)
@@ -53,7 +65,7 @@ func TestWSClientEnqueueAfterClose(t *testing.T) {
 	client := newTestClient(1)
 	close(client.closedChan)
 
-	if client.enqueue([]byte("a")) {
+	if client.enqueue(prepared(t, "a")) {
 		t.Fatal("expected enqueue on a closed client to fail")
 	}
 	if len(client.send) != 0 {
@@ -64,11 +76,12 @@ func TestWSClientEnqueueAfterClose(t *testing.T) {
 // TestWSClientEnqueueNeverBlocks ensures a full queue cannot stall the hub.
 func TestWSClientEnqueueNeverBlocks(t *testing.T) {
 	client := newTestClient(1)
+	msg := prepared(t, "message")
 
 	done := make(chan struct{})
 	go func() {
 		for i := 0; i < 100; i++ {
-			if !client.enqueue([]byte("message")) {
+			if !client.enqueue(msg) {
 				t.Errorf("enqueue %d unexpectedly failed", i)
 			}
 		}
@@ -293,5 +306,84 @@ func expectResyncs(t *testing.T, srv *WSServer, want uint64) {
 	}
 	if got := srv.Resyncs(); got != want {
 		t.Fatalf("expected %d resyncs served, got %d", want, got)
+	}
+}
+
+// countingConn counts the bytes a client reads off the wire.
+type countingConn struct {
+	net.Conn
+	n *atomic.Int64
+}
+
+func (c countingConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.n.Add(int64(n))
+	return n, err
+}
+
+// TestWSBroadcastIsCompressedAndIdenticalForEveryClient sends one large, repetitive
+// batch to several clients: each must read the exact payload, and a client that
+// negotiated permessage-deflate must receive far fewer bytes than the payload.
+func TestWSBroadcastIsCompressedAndIdenticalForEveryClient(t *testing.T) {
+	srv := newSeqTestServer(t)
+	httpSrv := httptest.NewServer(http.HandlerFunc(srv.HandleWebSocket))
+	defer httpSrv.Close()
+	url := "ws" + strings.TrimPrefix(httpSrv.URL, "http")
+
+	type client struct {
+		conn  *websocket.Conn
+		wire  *atomic.Int64
+		label string
+	}
+	var clients []client
+	for _, compress := range []bool{true, true, false} {
+		wire := new(atomic.Int64)
+		d := websocket.Dialer{
+			EnableCompression: compress,
+			NetDial: func(network, addr string) (net.Conn, error) {
+				c, err := net.Dial(network, addr)
+				return countingConn{Conn: c, n: wire}, err
+			},
+		}
+		conn, resp, err := d.Dial(url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if got := strings.Contains(resp.Header.Get("Sec-WebSocket-Extensions"), "permessage-deflate"); got != compress {
+			t.Fatalf("permessage-deflate negotiated = %v, want %v", got, compress)
+		}
+		if _, err := readMsg(t, conn, 5*time.Second); err != nil { // snapshot
+			t.Fatal(err)
+		}
+		clients = append(clients, client{conn, wire, map[bool]string{true: "deflate", false: "plain"}[compress]})
+	}
+
+	payload := `{"type":"batch","seq":1,"epoch":1,"options":[` + strings.Repeat(`{"instrument_name":"BTC-25DEC26-80000-C","mark_iv":104.04},`, 4000) + `{}]}`
+	before := make([]int64, len(clients))
+	for i, c := range clients {
+		before[i] = c.wire.Load()
+	}
+	srv.Broadcast([]byte(payload))
+
+	for i, c := range clients {
+		got, err := readMsg(t, c.conn, 5*time.Second)
+		if err != nil {
+			t.Fatalf("%s client: %v", c.label, err)
+		}
+		if string(got) != payload {
+			t.Fatalf("%s client received a different payload (%d bytes, want %d)", c.label, len(got), len(payload))
+		}
+		wire := c.wire.Load() - before[i]
+		switch c.label {
+		case "deflate":
+			if wire > int64(len(payload))/10 {
+				t.Errorf("deflate client read %d wire bytes for a %d byte payload, want under a tenth", wire, len(payload))
+			}
+		default:
+			if wire < int64(len(payload)) {
+				t.Errorf("plain client read %d wire bytes for a %d byte payload", wire, len(payload))
+			}
+		}
 	}
 }

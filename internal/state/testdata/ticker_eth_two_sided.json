@@ -1,0 +1,41 @@
+{
+ "timestamp": 1796447974209,
+ "state": "open",
+ "stats": {
+  "high": 0.424,
+  "low": 0.226,
+  "price_change": 87.6106,
+  "volume": 30.0,
+  "volume_delayed": 0.0,
+  "volume_realtime": 30.0,
+  "volume_delayed_usd": 0.0,
+  "volume_realtime_usd": 14872.95,
+  "volume_usd": 14872.95
+ },
+ "greeks": {
+  "delta": -0.78246,
+  "gamma": 0.00072,
+  "vega": 1.61603,
+  "theta": -1.0962,
+  "rho": -2.39646
+ },
+ "index_price": 1412.04,
+ "instrument_name": "ETH-29JAN27-1850-P",
+ "last_price": 0.424,
+ "settlement_price": 0.238849,
+ "min_price": 0.278,
+ "max_price": 0.42,
+ "open_interest": 1138.0,
+ "mark_price": 0.3405,
+ "interest_rate": 0.0,
+ "best_ask_price": 0.3465,
+ "best_bid_price": 0.334,
+ "estimated_delivery_price": 1412.04,
+ "mark_iv": 74.77,
+ "bid_iv": 69.12,
+ "ask_iv": 80.1,
+ "underlying_price": 1413.71,
+ "underlying_index": "ETH-29JAN27",
+ "best_ask_amount": 338.0,
+ "best_bid_amount": 338.0
+}

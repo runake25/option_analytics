@@ -1,0 +1,41 @@
+{
+ "timestamp": 1796447971187,
+ "state": "open",
+ "stats": {
+  "high": 0.013,
+  "low": 0.0001,
+  "price_change": 3900.0,
+  "volume": 1101.0,
+  "volume_delayed": 0.0,
+  "volume_realtime": 1101.0,
+  "volume_delayed_usd": 0.0,
+  "volume_realtime_usd": 2169.72,
+  "volume_usd": 2169.72
+ },
+ "greeks": {
+  "delta": 0.0051,
+  "gamma": 2e-05,
+  "vega": 0.04872,
+  "theta": -0.26438,
+  "rho": 0.0034
+ },
+ "index_price": 1411.34,
+ "instrument_name": "ETH-25DEC26-6000-C",
+ "last_price": 0.004,
+ "settlement_price": 2.7e-05,
+ "min_price": 0.0001,
+ "max_price": 0.0155,
+ "open_interest": 10968.0,
+ "mark_price": 0.0007,
+ "interest_rate": 0.0,
+ "best_ask_price": 0.0008,
+ "best_bid_price": 0.0,
+ "estimated_delivery_price": 1411.34,
+ "mark_iv": 218.27,
+ "bid_iv": 0.0,
+ "ask_iv": 220.55,
+ "underlying_price": 1410.85,
+ "underlying_index": "ETH-25DEC26",
+ "best_ask_amount": 45.0,
+ "best_bid_amount": 0.0
+}

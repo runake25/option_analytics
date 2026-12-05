@@ -55,6 +55,10 @@ type OptionState struct {
 
 	// Open interest in contracts, from the Deribit ticker and book summary.
 	OpenInterest float64 `json:"open_interest"`
+
+	// Best bid/ask size in contracts; 0 when that side of the book is empty.
+	BidSize float64 `json:"bid_size"`
+	AskSize float64 `json:"ask_size"`
 }
 
 // ============= VALIDATION & MEMORY EFFICIENCY =============
