@@ -1,7 +1,4 @@
-/* Audit checks for the persisted workspace store. ESM (top-level await), so bundle with --format=esm. Run:
- *   npx esbuild src/store/workspace.check.ts --bundle --platform=node --format=esm --outfile=/tmp/wscheck.mjs && node /tmp/wscheck.mjs
- * Each test is named after its finding in .audit/findings-webmath.md and fails until the bug is fixed.
- */
+/* Persisted workspace store. ESM (top-level await). */
 import type { OptionData } from '../types';
 
 let failed = 0;
@@ -43,14 +40,14 @@ mem.set(
 
 const { useWorkspace } = await import('./workspace');
 
-test('webmath-19: a workspace stored under another persist version is not thrown away', () => {
+test('a workspace stored under another persist version is not thrown away', () => {
   // persist() has version: 1 and no migrate(); any other stored version is discarded and overwritten on the next write,
   // even though sanitizePersisted() could read the same shape.
   const s = useWorkspace.getState();
   expect(s.books.some((b) => b.name === 'Mine'), `books after load: ${JSON.stringify(s.books.map((b) => b.name))}; the user's book "Mine" and ${s.watchlist.length ? '' : 'its watchlist '}were dropped`);
 });
 
-test('webmath-20: "Re-price at current quotes" with no quotes loaded keeps each leg\'s recorded entry', () => {
+test('"Re-price at current quotes" with no quotes loaded keeps each leg\'s recorded entry', () => {
   const ws = useWorkspace.getState();
   ws.replaceLegs([{ ...LEG, side: 1, qty: 1 }]);
   // The feed is still connecting: the live option map is empty, so nothing can be re-priced.
