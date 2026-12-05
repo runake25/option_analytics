@@ -6,7 +6,6 @@
 
 [![Go](https://img.shields.io/badge/Go-1.23-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
-[![Redis](https://img.shields.io/badge/Redis-7-DC382D?logo=redis&logoColor=white)](https://redis.io/)
 [![TimescaleDB](https://img.shields.io/badge/TimescaleDB-PG16-FDB515?logo=postgresql&logoColor=white)](https://www.timescale.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -28,7 +27,7 @@ multi-leg structure pays, or how a quote compares with a fitted model. This proj
   **every 60 s** and publishes a model IV for every contract.
 - It fits an **SVI smile per expiry**, with a butterfly-arbitrage check, ATM term structure and 25Δ risk reversal and
   butterfly.
-- It sends **one compressed diff per second** to every browser through Redis Pub/Sub, and keeps minute history in
+- It sends **one compressed diff per second** to every browser over one WebSocket hub, and keeps minute history in
   TimescaleDB.
 
 The whole stack fits on a **$7/month, 1 GB instance** (~350 MB at runtime). Getting there meant redesigning the ingestion pipeline (see
@@ -62,22 +61,15 @@ Deribit REST: get_book_summary_by_currency      (every 10 s: bid/ask, OI, volume
 │            · Black-76 Greeks + bisection bid/ask IV               │
 │  model.Calibrator (every 60 s): Bates fit per underlying,         │
 │            atomic.Pointer swap ──► GET /api/model/{BTC|ETH}       │
-│  publisher (every 1 s) ── one Redis pipeline:                     │
-│            HSET options:latest · HDEL expired · PUBLISH batch     │
-│  persistence (every 60 s) ──► TimescaleDB                         │
-└──────────────┬─────────────────────────────────────┬──────────────┘
-               ▼                                     ▼
-        Redis 7 (no persistence)               TimescaleDB
-         · Pub/Sub fan-out to /ws hubs          · hypertable + 1m/15m/1h
-         · latest-chain hash (warm restart)       continuous aggregates
-         · history query cache                  · compression + retention
-               │
-               ▼
-     /ws hub ──► browsers: snapshot on connect, then 1 diff/s (permessage-deflate)
+│  publisher (on change, ≥ 25 ms apart) ──► /ws hub (in process)    │
+│  persistence (every 60 s) ──► TimescaleDB (hypertable, 1m/15m/1h  │
+│            continuous aggregates, compression, retention)        │
+└───────────────────────────────┬───────────────────────────────────┘
+                                ▼
+     /ws hub ──► browsers: snapshot on connect, then diffs (permessage-deflate)
 ```
 
 **Failure behaviour is explicit.**
-- If Redis is down, the publisher hands batches straight to the in-process hub, so a single instance keeps updating.
 - Without TimescaleDB, only history is lost.
 - If Deribit's stream drops, the feed reconnects with backoff while the REST poll keeps quotes fresh.
 - Browsers fall back to HTTP polling if their socket drops.
@@ -172,7 +164,7 @@ Deribit data:
 | | v1 (per tick) | v2 (batched) |
 |---|---|---|
 | Deribit subscriptions | ~1,300 channels | 4 channels + 1 REST call / 10 s per currency |
-| Redis load | ~8,000 ops/s; AOF rewrote 2.3 TB to disk in 3 weeks | ~3 ops/s, persistence off |
+| Redis load | ~8,000 ops/s; AOF rewrote 2.3 TB to disk in 3 weeks | none: Redis is gone, the publisher feeds the hub in process |
 | Backend CPU / memory | ~25% of a core / ~100 MB | < 1% / ~20 MB |
 | Messages to each browser | hundreds per second | 1 per second (~28 KB/s compressed; ~437 B per option on the wire, down from ~646 B) |
 | First-load JS + CSS (gzip) | ~280 KB JS (Plotly, Recharts) | ~146 KB JS + 19 KB CSS; no chart library, pages lazy-loaded |
@@ -213,7 +205,7 @@ curl localhost:8080/api/metrics   # live percentiles, cache hit rates, pool dept
 | Black-76 Greeks and bid/ask IV, computed locally | Live |
 | IV surface: per-expiry SVI, heatmap, term structure, RR/BF | Live |
 | Bates COS pricer, 60 s per-underlying calibration, `/api/model` | Live |
-| Redis fan-out, TimescaleDB history with aggregates and retention | Live |
+| In-process fan-out, TimescaleDB history with aggregates and retention | Live |
 | Chain UI, contract page, multi-leg builder, hedge ideas, books | Live |
 | Analytic Greeks from the COS engine | Not done: model delta is a finite difference |
 | Arbitrage-free surface across expiries (SSVI) | Not done: per-expiry SVI only; the butterfly check is diagnostic |
@@ -226,8 +218,7 @@ curl localhost:8080/api/metrics   # live percentiles, cache hit rates, pool dept
 | Backend | Go 1.23 | Goroutines fit per-message work; GC pauses are tolerable once the hot path doesn't allocate |
 | JSON | `bytedance/sonic` | SIMD decode; partial decode into pointer fields avoids re-parsing nested Greeks |
 | Concurrency | `sync.RWMutex` store with a dirty set, `atomic` counters | At ~2 messages/s one writer is simpler and faster than a worker pool; readers get copies |
-| Fan-out | Redis 7 Pub/Sub | Decouples ingestion from the `/ws` hubs; a hash holds the latest chain for warm restarts |
-| Resilience | `sony/gobreaker` | A slow Redis can't stall ingestion |
+| Fan-out | In-process hub | One backend process, so the publisher hands each batch straight to the `/ws` hub; a restart re-bootstraps from the Deribit REST snapshot |
 | History | TimescaleDB | Continuous aggregates compute 1 m / 15 m / 1 h rollups without a batch job |
 | Frontend | React 19, TypeScript (strict), Vite 7, Tailwind v4, zustand | Every chart is hand-written SVG; the simulated workspace persists in localStorage |
 | Infra | Docker multi-stage builds, Compose, nginx, Let's Encrypt | One host; the stack fits in 1 GB |
@@ -252,14 +243,14 @@ To point it at a local backend instead, run `DEV_BACKEND=http://localhost:8080 n
 docker compose -f docker-compose.dev.yml up --build
 ```
 
-This starts Redis, TimescaleDB (schema from `scripts/*.sql`), the Go backend with hot reload on `:8080`, and the
+This starts TimescaleDB (schema from `scripts/*.sql`), the Go backend with hot reload on `:8080`, and the
 frontend on `:5173`.
 
-The backend also runs on its own. `go run ./cmd/server` works with nothing else running: without Redis it broadcasts
-in-process, and without TimescaleDB it only loses history. To get both:
+The backend also runs on its own. `go run ./cmd/server` works with nothing else running: without TimescaleDB it only loses
+history. To get history too:
 
 ```bash
-docker compose -f docker-compose.dev.yml up -d redis timescaledb
+docker compose -f docker-compose.dev.yml up -d timescaledb
 TIMESCALEDB_URL='postgres://postgres:postgres@localhost:5432/crypto_options_db?sslmode=disable' go run ./cmd/server
 ```
 
@@ -276,7 +267,6 @@ The backend reads its configuration from the environment; `.env.example` is the 
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `REDIS_URL` | `localhost:6379` | If Redis is unreachable, updates are broadcast in-process |
 | `TIMESCALEDB_URL` | unset | Postgres URL; unset disables history |
 | `CURRENCIES` | `BTC,ETH` | Underlyings to track |
 | `EXPIRY_MONTHS`, `MAX_STRIKE_DISTANCE` | `6`, `0.4` | Universe: expiries out to N months, strikes within ±40% of spot |
@@ -321,7 +311,6 @@ internal/pricing     Bates characteristic function and COS pricer
 internal/model       Bates calibration (bounded Nelder-Mead)
 internal/live        batches store changes into one update per interval
 internal/websocket   /ws hub: snapshot on connect, then diffs
-internal/cache       Redis client and circuit breaker
 internal/database    TimescaleDB pool and persistence worker
 internal/metrics     latency percentiles, freshness, runtime stats
 internal/api         REST handlers, including /api/model

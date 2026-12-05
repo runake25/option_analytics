@@ -2,7 +2,7 @@
 //
 // The store is the single writer-side source of truth: the Deribit feed applies
 // updates to it, and a publisher drains the set of changed instruments once per
-// tick to Redis. Readers (REST handlers, the browser WebSocket snapshot, the
+// tick to the WebSocket hub. Readers (REST handlers, the browser WebSocket snapshot, the
 // persistence worker) get copies, so nothing outside this package can mutate state.
 package state
 
@@ -111,38 +111,6 @@ func (s *Store) SetUniverse(names []string) {
 			s.entries[n] = e
 		}
 	}
-}
-
-// Seed loads a previously published state (e.g. from Redis after a restart) so
-// the API can serve last-known data before Deribit answers. Instruments that are
-// not yet tracked are added; the next SetUniverse drops any that no longer
-// qualify, and live updates overwrite seeded values.
-func (s *Store) Seed(opts []types.OptionState) int {
-	now := s.now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	n := 0
-	for _, o := range opts {
-		e, ok := s.entries[o.InstrumentName]
-		if !ok {
-			if e = newEntry(o.InstrumentName); e == nil || !e.opt.ExpirationTime.After(now) {
-				continue
-			}
-			s.entries[o.InstrumentName] = e
-		}
-		if e.opt.MarkPrice != 0 {
-			continue
-		}
-		meta := e.opt
-		e.opt = o
-		e.opt.Underlying, e.opt.Strike, e.opt.OptionType = meta.Underlying, meta.Strike, meta.OptionType
-		e.opt.Expiration, e.opt.ExpirationTime = meta.Expiration, meta.ExpirationTime
-		if o.Timestamp.After(s.lastData) {
-			s.lastData = o.Timestamp
-		}
-		n++
-	}
-	return n
 }
 
 // ApplyIndex records a spot index price for a currency ("BTC").
@@ -418,17 +386,6 @@ func (s *Store) recomputeLocked(e *entry) {
 	// Like Deribit, a day of decay can never exceed the option's whole value.
 	if o.MarkPriceUSD > 0 && -o.Theta > o.MarkPriceUSD {
 		o.Theta = -o.MarkPriceUSD
-	}
-
-	// Theoretical value: Black-76 on the forward with zero rate, on the same clock
-	// as the Greeks. It reproduces the mark up to Deribit's rounding of price/IV.
-	o.TheoreticalPrice, o.PriceDeviationAbs, o.PriceDeviationPct = 0, 0, 0
-	if F > 0 && sigma > 0 && o.MarkPrice > 0 {
-		o.TheoreticalPrice = compute.Black76(F, K, T, sigma, isCall)
-		if o.TheoreticalPrice > 0 {
-			o.PriceDeviationAbs = o.MarkPriceUSD - o.TheoreticalPrice
-			o.PriceDeviationPct = o.PriceDeviationAbs / o.TheoreticalPrice * 100
-		}
 	}
 	s.markDirtyLocked(o.InstrumentName)
 }

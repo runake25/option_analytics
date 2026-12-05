@@ -79,31 +79,6 @@ func TestUniverseAndExpiryRemoval(t *testing.T) {
 	}
 }
 
-func TestSeedKeepsMetadataAndYieldsToLiveData(t *testing.T) {
-	s := newTestStore()
-	n := s.Seed([]types.OptionState{
-		{InstrumentName: callName, MarkPrice: 0.05, MarkIV: 60, UnderlyingPrice: 1800, Timestamp: t0},
-		{InstrumentName: "BTC-25DEC26-100000-C", MarkPrice: 0.1},
-		{InstrumentName: "BTC-1NOV26-100000-C", MarkPrice: 0.1}, // already expired
-	})
-	if n != 2 {
-		t.Fatalf("seeded %d, want 2 (expired instrument skipped)", n)
-	}
-	s.SetUniverse([]string{callName, putName})
-	if tracked, _, _ := s.Stats(); tracked != 2 {
-		t.Fatalf("SetUniverse should drop seeded instruments outside the universe; tracked=%d", tracked)
-	}
-	opts, _ := s.GetOptions(context.Background(), "ETH", "call")
-	if len(opts) != 1 || opts[0].Strike != 1750 || opts[0].ExpirationTime.IsZero() {
-		t.Fatalf("seeded option lost metadata: %+v", opts)
-	}
-	s.ApplyBookSummary(book())
-	opts, _ = s.GetOptions(context.Background(), "ETH", "call")
-	if opts[0].MarkPrice != 0.0527 {
-		t.Errorf("live data did not replace seed: %v", opts[0].MarkPrice)
-	}
-}
-
 func TestThetaCappedAtOptionValue(t *testing.T) {
 	s := newTestStore()
 	rows := book()
@@ -117,18 +92,6 @@ func TestThetaCappedAtOptionValue(t *testing.T) {
 	}
 	if o := opts[0]; o.Theta < -o.MarkPriceUSD-1e-12 {
 		t.Errorf("theta %.4f exceeds premium %.4f", o.Theta, o.MarkPriceUSD)
-	}
-}
-
-func TestTheoreticalMatchesMarkAtZeroRate(t *testing.T) {
-	s := newTestStore()
-	s.ApplyBookSummary(book())
-	opts, _ := s.GetOptions(context.Background(), "", "")
-	o := opts[0]
-	// Theo is Black-76 on the forward from the mark IV, so it reproduces the mark up to
-	// Deribit's rounding of mark price (4 dp) and IV (2 dp).
-	if math.Abs(o.PriceDeviationPct) > 1 {
-		t.Errorf("theo %.4f vs mark %.4f: deviation %.3f%%", o.TheoreticalPrice, o.MarkPriceUSD, o.PriceDeviationPct)
 	}
 }
 

@@ -1,17 +1,4 @@
 services:
-  redis:
-    image: redis:7-alpine
-    ports:
-      - "6379:6379"
-    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 3
-    networks:
-      - app-network
-
   timescaledb:
     image: timescale/timescaledb:latest-pg16
     ports:
@@ -50,7 +37,6 @@ services:
       - ./go.sum:/app/go.sum
     environment:
       - RISK_FREE_RATE=0.0
-      - REDIS_URL=redis:6379
       - TIMESCALEDB_URL=postgres://postgres:postgres@timescaledb:5432/crypto_options_db?sslmode=disable
       - CURRENCIES=BTC,ETH
       - EXPIRY_MONTHS=0
@@ -60,8 +46,6 @@ services:
       - PUBLISH_INTERVAL=25ms
       - MODEL_INTERVAL=15s
     depends_on:
-      redis:
-        condition: service_healthy
       timescaledb:
         condition: service_healthy
     # air is already installed in the image (see Dockerfile.dev), so just run it.

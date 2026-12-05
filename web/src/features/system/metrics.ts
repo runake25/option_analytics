@@ -46,9 +46,6 @@ export interface Metrics {
       last_seq?: number;
       options_sent: number;
       bytes_published: number;
-      redis_fallbacks: number;
-      redis_configured: boolean;
-      last_redis_error?: string;
     };
   };
   uptime_seconds: number;

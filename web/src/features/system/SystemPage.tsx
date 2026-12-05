@@ -210,16 +210,9 @@ function ThroughputPanel({ m, h }: { m: Metrics; h: Sample[] }) {
   );
 }
 
-const redisTip =
-  'Redis relays each update batch from the Go service to the WebSocket servers and keeps the latest quote of every contract so a restart starts warm. A fallback is a batch whose Redis write failed or took over 2 seconds; it went straight to the browsers on this server, so you still got it. The count is cumulative since the service started.';
-
-function ReliabilityPanel({ m, h, live, tone }: { m: Metrics; h: Sample[]; live: ReturnType<typeof useLive>; tone: { redis?: string; writes?: string } }) {
+function ReliabilityPanel({ m, h, live, tone }: { m: Metrics; h: Sample[]; live: ReturnType<typeof useLive>; tone: { writes?: string } }) {
   const feed = m.pipeline?.feed;
-  const pub = m.pipeline?.publisher;
-  const redis = watchedWindow(h, (x) => x.pipeline?.publisher.redis_fallbacks);
   const writes = watchedWindow(h, (x) => x.persistence_worker?.errors_count);
-  const fb = pub?.redis_fallbacks ?? 0;
-  const err = pub?.last_redis_error || 'None';
   const errors = m.persistence_worker?.errors_count ?? 0;
   const snapPerMin = m.uptime_seconds > 0 ? ((m.persistence_worker?.snapshots_written ?? 0) / m.uptime_seconds) * 60 : null;
   const reconnects = feed?.reconnects ?? 0;
@@ -237,15 +230,7 @@ function ReliabilityPanel({ m, h, live, tone }: { m: Metrics; h: Sample[]; live:
           tip="Deribit WebSocket connections the service holds open. Every option streams from its own ticker (quotes, sizes, mark, IV, open interest, volume) and the tickers are spread across these connections."
           value={feed?.shards === undefined ? DASH : num0(feed.shards)}
         />
-        <Group title="Redis and history" />
-        <Row
-          label="Redis fallbacks"
-          tip={redisTip}
-          sub={watchedSub(redis)}
-          value={num0(fb)}
-          tone={fb > 0 ? tone.redis ?? 'text-warn' : 'text-muted'}
-        />
-        <Row label="Last Redis error" value={err.length > 26 ? `${err.slice(0, 25)}…` : err} tone={err === 'None' ? 'text-muted' : undefined} />
+        <Group title="History" />
         <Row label="History write errors" tip="Failed once-a-minute history writes since the service started. Only ones while this page watches raise the health tier." sub={watchedSub(writes)} value={num0(errors)} tone={errors > 0 ? tone.writes ?? 'text-warn' : 'text-muted'} />
         <Row label="History snapshots" tip="Average since the service started; snapshots are written in bursts to TimescaleDB." sub={`${num0(m.persistence_worker?.snapshots_written ?? 0)} total`} value={snapPerMin === null ? DASH : `${num0(snapPerMin)}/min`} />
       </div>
@@ -327,7 +312,7 @@ export default function SystemPage() {
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1.5 pt-1">
       <div className="min-w-0">
         <h1 className="text-[16px] font-semibold">System</h1>
-        <p className="text-[12px] text-muted">Deribit → Go service → Redis → WebSocket · read every 5 s, trends since this page opened</p>
+        <p className="text-[12px] text-muted">Deribit → Go service → WebSocket · read every 5 s, trends since this page opened</p>
       </div>
       <div className="ml-auto flex items-center gap-3 text-[12px] text-muted">
         {m && (
@@ -362,8 +347,6 @@ export default function SystemPage() {
     );
   }
 
-  const redisCheck = health.supporting.find((c) => c.id === 'redis');
-
   return (
     <div className="h-full overflow-auto">
       <div className="flex min-h-full flex-col gap-1.5 p-1.5">
@@ -373,7 +356,7 @@ export default function SystemPage() {
         <div className="grid grid-cols-1 gap-1.5 md:grid-cols-2 xl:grid-cols-3">
           <LatencyPanel m={m} h={h} live={live} tick={h.length ? h[h.length - 1].at : 0} />
           <ThroughputPanel m={m} h={h} />
-          <ReliabilityPanel m={m} h={h} live={live} tone={{ redis: redisCheck && countToneOf(redisCheck.tier), writes: countToneOf(tierOf(health, 'writes')) }} />
+          <ReliabilityPanel m={m} h={h} live={live} tone={{ writes: countToneOf(tierOf(health, 'writes')) }} />
           <RuntimePanel m={m} h={h} now={now} />
         </div>
       </div>

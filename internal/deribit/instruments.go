@@ -51,7 +51,7 @@ type GetIndexPriceResponse struct {
 }
 
 // FetchInstruments fetches all instruments for a given currency and kind
-// ✅ UPDATED: Now uses GetBookSummaryByCurrency which includes volume data
+// It uses GetBookSummaryByCurrency, which includes volume data.
 // This replaces the old get_instruments API call
 func FetchInstruments(currency string, kind string) ([]Instrument, error) {
 	// Use book_summary API which includes volume data

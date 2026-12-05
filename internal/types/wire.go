@@ -5,8 +5,7 @@ import "math"
 // WireOption is the compact option payload sent to browsers over the WebSocket
 // (snapshot and batch messages). It carries only the fields the UI reads, with
 // the same JSON keys as OptionState so the frontend OptionData type is
-// unchanged. REST /api/options and the Redis options:latest hash keep the full
-// OptionState.
+// unchanged. REST /api/options keeps the full OptionState.
 type WireOption struct {
 	InstrumentName  string  `json:"instrument_name"`
 	Underlying      string  `json:"underlying"`

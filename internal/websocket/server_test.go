@@ -111,9 +111,9 @@ func (f *fakeOptionCache) IndexPrices() map[string]float64 {
 }
 
 // TestWSServerDeliversSnapshotAndUpdates exercises the real upgrade path, the
-// initial snapshot, a Redis-style broadcast, and disconnect handling.
+// initial snapshot, a broadcast, and disconnect handling.
 func TestWSServerDeliversSnapshotAndUpdates(t *testing.T) {
-	srv := NewWSServer(nil)
+	srv := NewWSServer()
 	srv.SetOptionCache(&fakeOptionCache{options: []*types.OptionState{
 		{InstrumentName: "BTC-01JAN26-100000-C"},
 		{InstrumentName: "BTC-01JAN26-110000-P"},
@@ -143,7 +143,7 @@ func TestWSServerDeliversSnapshotAndUpdates(t *testing.T) {
 		t.Fatalf("snapshot should use the compact wire option, got %s", snapshot)
 	}
 
-	srv.Broadcast([]byte(`{"type":"batch","index":{"BTC":12345}}`))
+	srv.Broadcast(1, 1, []byte(`{"type":"batch","index":{"BTC":12345}}`))
 
 	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	_, update, err := conn.ReadMessage()
@@ -173,7 +173,7 @@ func TestWSServerDeliversSnapshotAndUpdates(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		for i := 0; i < 100; i++ {
-			srv.broadcast <- []byte(`{"type":"update"}`)
+			srv.broadcast <- batchMsg{data: []byte(`{"type":"update"}`)}
 		}
 		close(done)
 	}()
@@ -205,7 +205,7 @@ func readMsg(t *testing.T, conn *websocket.Conn, wait time.Duration) ([]byte, er
 
 func newSeqTestServer(t *testing.T) *WSServer {
 	t.Helper()
-	srv := NewWSServer(nil)
+	srv := NewWSServer()
 	srv.SetOptionCache(&fakeOptionCache{options: []*types.OptionState{{InstrumentName: "BTC-01JAN26-100000-C"}}})
 	srv.Start()
 	t.Cleanup(srv.Stop)
@@ -227,7 +227,7 @@ func TestWSSnapshotCarriesLastBatchSeq(t *testing.T) {
 		t.Fatalf("snapshot before any batch should carry seq/epoch 0, got %s", snap)
 	}
 
-	srv.Broadcast([]byte(`{"type":"batch","seq":7,"epoch":1234,"index":{"BTC":1}}`))
+	srv.Broadcast(7, 1234, []byte(`{"type":"batch","seq":7,"epoch":1234,"index":{"BTC":1}}`))
 	// Receiving the batch proves the hub has processed (and tracked) it.
 	if _, err := readMsg(t, first, 5*time.Second); err != nil {
 		t.Fatal(err)
@@ -253,7 +253,7 @@ func TestWSResyncReturnsFreshSnapshot(t *testing.T) {
 	if _, err := readMsg(t, conn, 5*time.Second); err != nil {
 		t.Fatal(err)
 	}
-	srv.Broadcast([]byte(`{"type":"batch","seq":3,"epoch":42}`))
+	srv.Broadcast(3, 42, []byte(`{"type":"batch","seq":3,"epoch":42}`))
 	if _, err := readMsg(t, conn, 5*time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestWSBroadcastIsCompressedAndIdenticalForEveryClient(t *testing.T) {
 	for i, c := range clients {
 		before[i] = c.wire.Load()
 	}
-	srv.Broadcast([]byte(payload))
+	srv.Broadcast(1, 1, []byte(payload))
 
 	for i, c := range clients {
 		got, err := readMsg(t, c.conn, 5*time.Second)
