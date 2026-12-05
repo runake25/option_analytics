@@ -38,7 +38,7 @@ function ViewLinks({ view, onChange, watchCount }: { view: View; onChange: (v: V
       type="button"
       aria-current={view === v ? 'page' : undefined}
       onClick={() => onChange(v)}
-      className={cx('h-6 rounded-[4px] px-1.5 text-[12px]', view === v ? 'font-medium text-fg' : 'text-muted hover:text-fg')}
+      className={cx('h-6 rounded-[4px] px-1.5 text-[12px] coarse:h-[40px] coarse:px-2', view === v ? 'font-medium text-fg' : 'text-muted hover:text-fg')}
     >
       {label}
     </button>
@@ -556,7 +556,7 @@ export function MarketsPage() {
       {view === 'chain' && !isMobile && <span aria-hidden="true" className="mx-1 h-4 w-px bg-line" />}
       <ViewLinks view={view} onChange={setView} watchCount={watchlist.length} />
       {isMobile && hasLegs && (
-        <Button size="sm" variant="primary" data-book-chip aria-haspopup="dialog" onClick={() => setSheetOpen(true)} title="The simulated book: nothing is sent to Deribit">
+        <Button size="sm" variant="primary" className="coarse:h-[40px]" data-book-chip aria-haspopup="dialog" onClick={() => setSheetOpen(true)} title="The simulated book: nothing is sent to Deribit">
           Sim book ({book.legs.length})
         </Button>
       )}
@@ -690,7 +690,7 @@ export function MarketsPage() {
             <div className="od-fade-in fixed inset-0 z-30 bg-bg/70" onClick={() => setSheetOpen(false)} aria-hidden="true" />
             <div role="dialog" aria-label="Simulated position cart" className="od-sheet-in fixed inset-x-0 bottom-0 z-30 flex h-[72dvh] flex-col gap-1.5 rounded-t-lg border-t border-line-strong bg-bg p-1.5 shadow-pop">
               <div className="mx-auto h-1 w-10 shrink-0 rounded-full bg-line-strong" aria-hidden="true" />
-              <Button size="sm" className="self-end" onClick={() => setSheetOpen(false)}>
+              <Button size="sm" className="self-end coarse:h-[40px] coarse:px-4" onClick={() => setSheetOpen(false)}>
                 Close
               </Button>
               <div className="min-h-0 flex-1">

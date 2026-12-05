@@ -40,7 +40,7 @@ export function ExpiryStrip({ expiries, value, now, onChange }: { expiries: Expi
               title={`${expiryShort(e.code)} 08:00 UTC · ${timeLeft(left)} left`}
               onClick={() => onChange(e.code)}
               className={cx(
-                'relative h-7 shrink-0 rounded-[5px] border border-transparent px-2.5 text-[13px] whitespace-nowrap',
+                'relative h-7 shrink-0 rounded-[5px] border border-transparent px-2.5 text-[13px] whitespace-nowrap coarse:h-[40px]',
                 on ? 'font-semibold text-fg' : 'text-muted hover:border-line hover:text-fg',
               )}
             >
