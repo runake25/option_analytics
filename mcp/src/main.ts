@@ -36,10 +36,13 @@ function parseConfig(env: NodeJS.ProcessEnv, argv: readonly string[]): Config {
   if (!api) return { mode: 'invalid', reason: `OD_API_URL is not an http(s) URL: ${env.OD_API_URL}` };
   const site = httpUrl(env.OD_SITE_URL ?? DEFAULT_URL);
   if (!site) return { mode: 'invalid', reason: `OD_SITE_URL is not an http(s) URL: ${env.OD_SITE_URL}` };
-  const port = Number(env.PORT ?? 8090);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return { mode: 'invalid', reason: `PORT is not a port number: ${env.PORT}` };
-  const host = env.HOST ?? '127.0.0.1';
-  return { mode: argv.includes('--http') ? 'http' : 'stdio', api, site, port, host };
+  const http = argv.includes('--http');
+  // PORT and HOST only matter to the HTTP server; a stdio client may inherit odd values for them.
+  const port = Number(env.PORT || 8090);
+  if (http && (!Number.isInteger(port) || port < 1 || port > 65535)) return { mode: 'invalid', reason: `PORT is not a port number: ${env.PORT}` };
+  // An empty HOST is "unset", not "every interface".
+  const host = env.HOST || '127.0.0.1';
+  return { mode: http ? 'http' : 'stdio', api, site, port, host };
 }
 
 function httpUrl(raw: string): URL | null {
@@ -60,8 +63,10 @@ function readBody(req: IncomingMessage): Promise<{ body: string } | { oversized:
     req.on('data', (chunk: Buffer) => {
       size += chunk.length;
       if (size <= MAX_BODY) chunks.push(chunk);
+      // Refuse as soon as the cap is crossed; the rest of the stream is never read.
+      else resolve({ oversized: true });
     });
-    req.on('end', () => resolve(size <= MAX_BODY ? { body: Buffer.concat(chunks).toString('utf8') } : { oversized: true }));
+    req.on('end', () => resolve({ body: Buffer.concat(chunks).toString('utf8') }));
     req.on('error', reject);
   });
 }
@@ -77,10 +82,17 @@ function loopbackHosts(host: string, port: number): string[] | null {
 let inFlight = 0;
 
 async function handleHttp(req: IncomingMessage, res: ServerResponse, deps: Deps, allowedHosts: string[] | null): Promise<void> {
-  const path = new URL(req.url ?? '/', 'http://localhost').pathname;
+  // A target such as "///" or "/\\" is not a URL path; it is a request for something that does not exist.
+  const target = req.url ?? '/';
+  if (!URL.canParse(target, 'http://localhost')) return reply(res, 404, { error: 'not found' });
+  const path = new URL(target, 'http://localhost').pathname;
   if (path === '/health') return req.method === 'GET' ? reply(res, 200, { status: 'ok', version: deps.version }) : reply(res, 405, { error: 'method not allowed' }, { allow: 'GET' });
   if (path !== '/mcp') return reply(res, 404, { error: 'not found' });
   if (req.method !== 'POST') return reply(res, 405, rpcError(-32000, 'Method not allowed: this server is stateless, POST only.'), { allow: 'POST' });
+  // DNS-rebinding guard on loopback binds. Host names are case-insensitive (RFC 9110 7.2), so compare lowercased.
+  if (allowedHosts && !allowedHosts.includes((req.headers.host ?? '').toLowerCase())) {
+    return reply(res, 403, rpcError(-32000, `Invalid Host header: ${req.headers.host ?? ''}`));
+  }
   if (inFlight >= MAX_IN_FLIGHT) return reply(res, 503, rpcError(-32000, 'Server busy: retry in a second.'), { 'retry-after': '1' });
   inFlight++;
   res.on('close', () => inFlight--);
@@ -98,7 +110,6 @@ async function handleHttp(req: IncomingMessage, res: ServerResponse, deps: Deps,
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
-    ...(allowedHosts && { enableDnsRebindingProtection: true, allowedHosts }),
   });
   res.on('close', () => {
     void transport.close();

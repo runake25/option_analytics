@@ -9,6 +9,7 @@ import {
   fmtNum,
   fmtUsd,
   isCall,
+  minQty,
   roundQty,
   screenOptions,
   yearsToExpiry,
@@ -201,7 +202,7 @@ function finish(ctx: Ctx, picks: Pick[], rationaleFor: (netCost: number) => stri
 function sizeOf(ctx: Ctx, useSpot: boolean): number {
   const raw = useSpot && ctx.opts.spotQty ? ctx.opts.spotQty : (ctx.opts.qty ?? 1);
   const q = roundQty(raw, ctx.underlying);
-  return q > 0 ? q : roundQty(Number.MIN_VALUE, ctx.underlying, 'up');
+  return q > 0 ? q : minQty(ctx.underlying);
 }
 
 const pct = (x: number) => `${(Math.abs(x) * 100).toFixed(1)}%`;
@@ -387,10 +388,22 @@ function butterfly(ctx: Ctx): StrategyResult {
       { o: get(centre), side: -1, qty: +(2 * qty).toFixed(6) },
       { o: get(hi), side: 1, qty },
     ],
-    (net) =>
-      `Centre at ${fmtNum(centre)}${ctx.opts.target ? ' (listed strike nearest your target)' : ', the strike nearest the forward'}; ` +
-      `wings at ${fmtNum(lo)} and ${fmtNum(hi)}, ${width !== undefined ? `symmetric ±${fmtNum(width)}` : 'asymmetric'} versus the expected move of ±$${fmtNum(ctx.em)} ` +
-      `(F x ATM IV x √T). Net debit ${fmtUsd(net)}, the most you can lose.`,
+    (net) => {
+      // The legs' payoff is piecewise linear with kinks at the strikes and flat beyond the upper wing, so the worst
+      // case is the lowest payoff at 0 or a strike, less what was paid.
+      const payoff = (S: number) => Math.max(S - lo, 0) - 2 * Math.max(S - centre, 0) + Math.max(S - hi, 0);
+      const worst = net - Math.min(...[0, lo, centre, hi].map(payoff)) * qty;
+      const paid = `Net ${net >= 0 ? 'debit' : 'credit'} ${fmtUsd(Math.abs(net))}`;
+      const risk =
+        Math.abs(worst - net) < 0.5
+          ? `${paid}${net >= 0 ? ', the most you can lose' : ''}.`
+          : `${paid}, but the wider upper wing means the worst loss at expiry is $${fmtNum(worst)}.`;
+      return (
+        `Centre at ${fmtNum(centre)}${ctx.opts.target ? ' (listed strike nearest your target)' : ', the strike nearest the forward'}; ` +
+        `wings at ${fmtNum(lo)} and ${fmtNum(hi)}, ${width !== undefined ? `symmetric ±${fmtNum(width)}` : 'asymmetric'} versus the expected move of ±$${fmtNum(ctx.em)} ` +
+        `(F x ATM IV x √T). ${risk}`
+      );
+    },
     { wingWidths: { lower: centre - lo, upper: hi - centre }, warnings: extra },
   );
 }

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { SCENARIO_MOVES, SCENARIO_SHIFTS } from '../../../web/src/features/builder/logic';
 import { deltaText, expiryLabel, int, pct } from '../../../web/src/lib/format';
-import { isFloorQuote } from '../../../web/src/lib/options';
+import { isFloorQuote, shownIv } from '../../../web/src/lib/options';
 import { bound, defineTool, dollars, expiryRef, iv, prob, round, sig4, usd, warn, zBound, zDetail, zExpiryInput, zExpiryRef, zIv, zPriceUsd, zUnderlying, type Warning } from '../contract';
 import { builderLink, describeLegs, MAX_LEGS, MAX_SIZE, reportBook, resolveBook, type Book, type BookReport, type OptionLegSpec } from '../book';
 
@@ -194,7 +194,7 @@ function toWire(book: Book, r: BookReport): Data {
       size: o.qty,
       price_usd: usd(o.basis),
       priced_from: pricedFrom,
-      mark_iv: iv(o.o.mark_iv),
+      mark_iv: iv(shownIv(o.o)),
       delta: round(o.o.delta, 4),
       target_delta: book.deltaTargets.get(o.instrument) ?? null,
       fee_usd: usd(o.fee),
