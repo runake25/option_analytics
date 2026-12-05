@@ -1,8 +1,10 @@
 // Package feed ingests Deribit market data into the in-memory state store.
 //
 // Every option streams from its own ticker.{instrument}.100ms channel (mark, IV,
-// quotes and sizes, forward, open interest, volume), plus deribit_price_index
-// for spot. The channels are spread over FEED_SHARDS WebSocket connections that
+// forward, open interest, volume and aggregated quotes) and its real-time
+// quote.{instrument} channel (best bid/ask and sizes, unaggregated), plus
+// deribit_price_index for spot. The store keeps whichever quote has the newest
+// exchange timestamp. The channels are spread over FEED_SHARDS WebSocket connections that
 // share nothing but the store. Greeks and bid/ask IV are derived locally with
 // Black-76 (see compute.Black76Greeks).
 //
@@ -57,6 +59,7 @@ type Feed struct {
 	shardsUp   atomic.Int64 // connections that have delivered data
 	shards     atomic.Int64 // connections in the current stream set
 	messages   atomic.Uint64
+	byChannel  [numKinds]atomic.Uint64 // messages per channel type, indexed by kind
 	reconnects atomic.Uint64
 	channels   atomic.Int64 // channels Deribit has acknowledged
 }
@@ -176,7 +179,7 @@ func (f *Feed) stopStreamsLocked() {
 }
 
 // partition splits the channels over shards deterministically: an instrument
-// always lands on the shard its name hashes to, so the split does not depend on
+// (its ticker and its quote channel) always lands on the shard its name hashes to, so the split does not depend on
 // listing order. The spot index channels ride on shard 0.
 func partition(names, currencies []string, shards int) [][]string {
 	out := make([][]string, max(shards, 1))
@@ -184,7 +187,7 @@ func partition(names, currencies []string, shards int) [][]string {
 		h := fnv.New32a()
 		h.Write([]byte(n))
 		i := int(h.Sum32() % uint32(len(out)))
-		out[i] = append(out[i], "ticker."+n+".100ms")
+		out[i] = append(out[i], "ticker."+n+".100ms", "quote."+n)
 	}
 	for _, ccy := range currencies {
 		out[0] = append(out[0], "deribit_price_index."+strings.ToLower(ccy)+"_usd")
@@ -256,10 +259,15 @@ func (f *Feed) Status() map[string]any {
 		age = time.Since(last).Seconds()
 	}
 	return map[string]any{
-		"connected":        f.Connected(),
-		"channels":         f.channels.Load(),
-		"shards":           f.shards.Load(),
-		"messages":         f.messages.Load(),
+		"connected": f.Connected(),
+		"channels":  f.channels.Load(),
+		"shards":    f.shards.Load(),
+		"messages":  f.messages.Load(),
+		"messages_by_channel": map[string]uint64{
+			"ticker": f.byChannel[kindTicker].Load(),
+			"quote":  f.byChannel[kindQuote].Load(),
+			"index":  f.byChannel[kindIndex].Load(),
+		},
 		"reconnects":       f.reconnects.Load(),
 		"tracked":          tracked,
 		"priced":           priced,

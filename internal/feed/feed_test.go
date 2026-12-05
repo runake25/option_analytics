@@ -19,6 +19,7 @@ import (
 	"crypto-options-analytics/internal/logger"
 	"crypto-options-analytics/internal/metrics"
 	"crypto-options-analytics/internal/state"
+	"crypto-options-analytics/internal/types"
 )
 
 func TestMain(m *testing.M) {
@@ -225,8 +226,8 @@ func TestPartitionIsDeterministicBalancedAndKeepsIndexOnShardZero(t *testing.T) 
 			t.Fatalf("shard %d depends on input order", i)
 		}
 		total += len(a[i])
-		if len(a[i]) < 450 || len(a[i]) > 650 {
-			t.Errorf("shard %d has %d channels, want a balanced ~550", i, len(a[i]))
+		if len(a[i]) < 1000 || len(a[i]) > 1200 {
+			t.Errorf("shard %d has %d channels, want a balanced ~1100", i, len(a[i]))
 		}
 		for _, ch := range a[i] {
 			if strings.HasPrefix(ch, "deribit_price_index.") && i != 0 {
@@ -234,8 +235,8 @@ func TestPartitionIsDeterministicBalancedAndKeepsIndexOnShardZero(t *testing.T) 
 			}
 		}
 	}
-	if total != len(names)+2 {
-		t.Errorf("%d channels across shards, want %d (each instrument once plus 2 index channels)", total, len(names)+2)
+	if total != 2*len(names)+2 {
+		t.Errorf("%d channels across shards, want %d (ticker and quote per instrument plus 2 index channels)", total, 2*len(names)+2)
 	}
 }
 
@@ -285,19 +286,28 @@ func TestShardsSubscribeInChunksHeartbeatAndFeedTheStore(t *testing.T) {
 		if slices.Contains(c.subscribed(), channel) {
 			c.push(channel, raw)
 			c.push("deribit_price_index.btc_usd", json.RawMessage(`{"price":44700.5,"timestamp":1796447970000}`))
+			// The real-time quote channel is on the same connection and, being newer, wins.
+			c.push("quote."+fixtureName, json.RawMessage(`{"timestamp":1796447970800,"instrument_name":"`+fixtureName+`","best_bid_price":0.0005,"best_bid_amount":12.0,"best_ask_price":null,"best_ask_amount":null}`))
 			c.ws.WriteJSON(map[string]any{"jsonrpc": "2.0", "method": "heartbeat", "params": map[string]any{"type": "test_request"}})
 			eventually(t, "test_request answered", func() bool { return c.testRequests() == 1 })
 		}
 	}
-	eventually(t, "ticker applied", func() bool { c := store.Drain(); return len(c.Options) == 1 })
-	opts, _ := store.GetOptions(context.Background(), "BTC", "call")
-	if len(opts) != 1 || opts[0].BidSize != 9.4 || opts[0].AskSize != 1.8 {
-		t.Fatalf("store did not receive the ticker's sizes: %+v", opts)
+	var opts []*types.OptionState
+	eventually(t, "ticker and newer quote applied", func() bool {
+		opts, _ = store.GetOptions(context.Background(), "BTC", "call")
+		return len(opts) == 1 && opts[0].BidSize == 12
+	})
+	if o := opts[0]; o.BidPrice != 0.0005 || o.AskSize != 0 || o.AskPrice != 0 || o.MarkPrice != 0.0009 {
+		t.Fatalf("expected the ticker's mark with the newer quote (bid 0.0005 x 12, empty ask): %+v", o)
 	}
 
 	st := f.Status()
 	if st["shards"] != int64(3) || st["channels"] != int64(len(want)) || st["messages"].(uint64) < 1 {
 		t.Errorf("status shards/channels/messages = %v/%v/%v, want 3/%d/>=1", st["shards"], st["channels"], st["messages"], len(want))
+	}
+	by, _ := st["messages_by_channel"].(map[string]uint64)
+	if by["ticker"] != 1 || by["quote"] != 1 || by["index"] != 1 {
+		t.Errorf("messages by channel = %v, want one each", st["messages_by_channel"])
 	}
 	for _, key := range []string{"poll_interval_s", "last_poll_ms"} {
 		if _, ok := st[key]; ok {

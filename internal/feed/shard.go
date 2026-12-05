@@ -26,6 +26,14 @@ const (
 	idSubscribe = 100
 )
 
+// Channel types, for the per-type message counters.
+const (
+	kindTicker = iota
+	kindQuote
+	kindIndex
+	numKinds
+)
+
 // initialBackoff is the first reconnect delay of a shard; a variable so tests can shorten it.
 var initialBackoff = time.Second
 
@@ -141,13 +149,23 @@ func (f *Feed) stream(ctx context.Context, channels []string) error {
 func (f *Feed) handle(channel string, data json.RawMessage) {
 	switch {
 	case strings.HasPrefix(channel, "ticker."):
+		f.byChannel[kindTicker].Add(1)
 		var t state.Ticker
 		if err := json.Unmarshal(data, &t); err != nil {
 			return
 		}
 		f.store.ApplyTicker(&t)
 		f.freshness.Record(t.Timestamp)
+	case strings.HasPrefix(channel, "quote."):
+		f.byChannel[kindQuote].Add(1)
+		var q state.Quote
+		if err := json.Unmarshal(data, &q); err != nil {
+			return
+		}
+		f.store.ApplyQuote(&q)
+		f.freshness.Record(q.Timestamp)
 	case strings.HasPrefix(channel, "deribit_price_index."):
+		f.byChannel[kindIndex].Add(1)
 		var d indexData
 		if err := json.Unmarshal(data, &d); err != nil {
 			return
