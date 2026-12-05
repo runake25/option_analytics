@@ -6,9 +6,17 @@ import { cx } from '../../ui/util';
 import { expiryShort, tenorTag, timeLeft } from './shared';
 
 /** "29 Nov" without the year, for chips; the year shows only when it is not this one. */
+const chipDates = new Map<string, string>();
 function chipDate(code: string, time: number): string {
-  const full = expiryShort(code);
-  return new Date(time).getUTCFullYear() === new Date().getUTCFullYear() ? full.replace(/ '\d\d$/, '') : full;
+  const year = new Date().getUTCFullYear();
+  const key = `${code}|${year}`;
+  let out = chipDates.get(key);
+  if (out === undefined) {
+    const full = expiryShort(code);
+    out = new Date(time).getUTCFullYear() === year ? full.replace(/ '\d\d$/, '') : full;
+    chipDates.set(key, out);
+  }
+  return out;
 }
 
 /**
