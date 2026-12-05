@@ -1,7 +1,4 @@
-/* Audit checks for the strategy templates and hedge text helpers. Run:
- *   npx esbuild src/hedge/strategies.check.ts --bundle --platform=node --outfile=/tmp/stratcheck.js && node /tmp/stratcheck.js
- * Each test is named after its finding in .audit/findings-webmath.md and fails until the bug is fixed.
- */
+/* Strategy templates and hedge text helpers. */
 import type { OptionData } from '../types';
 import { black76 } from '../lib/black76';
 import { fmtUsd } from './common';
@@ -65,7 +62,7 @@ function makeChain(strikes: number[]): OptionData[] {
 
 const dense = makeChain([40_000, 42_500, 45_000, 47_500, 50_000, 52_500, 55_000, 57_500, 60_000]);
 
-test('webmath-04: a size below half the minimum order never produces zero-quantity legs', () => {
+test('a size below half the minimum order never produces zero-quantity legs', () => {
   // Contract (StrategyOpts.qty): "1 coin, or the minimum order size if larger". BTC minimum is 0.1.
   for (const qty of [0.04, 0]) {
     const r = solveStrategy('straddle', dense, 'BTC', EXPIRY, { now: NOW, qty });
@@ -78,7 +75,7 @@ test('webmath-04: a size below half the minimum order never produces zero-quanti
   expect(!('error' in held) && held.legs[0].qty >= 0.1 - 1e-9, `protective put sized for 0.04 coins has qty ${'error' in held ? held.error : held.legs[0].qty}`);
 });
 
-test('webmath-05: a butterfly with a wider upper wing is not described as losing at most its debit', () => {
+test('a butterfly with a wider upper wing is not described as losing at most its debit', () => {
   // Strikes 48,000 / 50,000 / 60,000 only: no symmetric wings, so the template buys 48,000, sells 2 x 50,000, buys 60,000.
   // Payoff above 60,000 = (S-48,000) - 2(S-50,000) + (S-60,000) = -8,000 per contract, on top of the debit paid.
   const sparse = makeChain([48_000, 50_000, 60_000]);
@@ -93,7 +90,7 @@ test('webmath-05: a butterfly with a wider upper wing is not described as losing
   expect(!claimsDebitIsMax || worstPnl >= -r.metrics.netCostUsd - 1e-6, `rationale says the debit ($${r.metrics.netCostUsd.toFixed(0)}) is the most you can lose, but the legs lose $${(-worstPnl).toFixed(0)} at expiry above 60,000`);
 });
 
-test('webmath-06: hedge text never prints a signed zero ("-$0")', () => {
+test('hedge text never prints a signed zero ("-$0")', () => {
   // The repo's own money() / fixed() promise "never -0.00"; fmtUsd feeds every hedge rationale and warning.
   expect(fmtUsd(-0.4) === '$0' || fmtUsd(-0.4) === '+$0', `fmtUsd(-0.4) = "${fmtUsd(-0.4)}"; a value that rounds to zero must be unsigned`);
 });

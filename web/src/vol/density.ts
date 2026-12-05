@@ -1,14 +1,26 @@
 // Breeden-Litzenberger at zero rates: P(S_T < K) = dPut/dK = N(-d2) + φ(d2)·w'(k)/(2√w), k = ln(K/F), w the SVI total
 // variance. The second term is the skew the flat lognormal leaves out. The CDF is monotone only where Gatheral's g(k) >= 0,
-// which butterflyCheck tests, hence DensitySlice.
+// so a DensitySlice has g >= 0 over the quoted band (Slice.arb) and over every log-moneyness this module evaluates
+// (|k| <= DENSITY_K, the range quantile() searches and wider than the payoff scan).
 import { normCdf } from '../lib/black76';
 import type { Slice } from './smile';
-import { sviDerivs, sviW, type ButterflyCheck, type SviFit } from './svi';
+import { butterflyCheck, sviDerivs, sviW, type ButterflyCheck, type SviFit } from './svi';
 
 export type DensitySlice = Slice & { fit: SviFit; arb: ButterflyCheck & { ok: true } };
 
+/** Half-width of the log-moneyness range over which a density slice has a non-negative density. */
+export const DENSITY_K = 5;
+
+const wideCheck = new WeakMap<Slice, boolean>();
+
 export function isDensitySlice(s: Slice): s is DensitySlice {
-  return s.fit !== null && s.arb?.ok === true;
+  if (s.fit === null || s.arb?.ok !== true) return false;
+  let ok = wideCheck.get(s);
+  if (ok === undefined) {
+    ok = butterflyCheck(s.fit.params, -DENSITY_K, DENSITY_K, 2001).ok;
+    wideCheck.set(s, ok);
+  }
+  return ok;
 }
 
 const phi = (x: number): number => Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI);
@@ -25,8 +37,8 @@ export function belowProb(s: DensitySlice, K: number): number {
 }
 
 export function quantile(s: DensitySlice, p: number): number {
-  let lo = -5;
-  let hi = 5;
+  let lo = -DENSITY_K;
+  let hi = DENSITY_K;
   for (let i = 0; i < 60; i++) {
     const mid = (lo + hi) / 2;
     if (belowProb(s, s.forward * Math.exp(mid)) < p) lo = mid;

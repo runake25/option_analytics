@@ -1,7 +1,4 @@
-/* Audit checks for the smile slice and the risk-neutral CDF built on it. Run:
- *   npx esbuild src/vol/smile.check.ts --bundle --platform=node --outfile=/tmp/smilecheck.js && node /tmp/smilecheck.js
- * Each test is named after its finding in .audit/findings-webmath.md and fails until the bug is fixed.
- */
+/* Smile slice and the risk-neutral CDF built on it. */
 import { belowProb, isDensitySlice } from './density';
 import { buildSlice, type QuoteIn } from './smile';
 
@@ -55,13 +52,14 @@ const quotes: QuoteIn[] = ROWS.map(([strike, mark, bid, ask, vega]) => ({
   days_to_expiry: DAYS,
 }));
 
-test('webmath-21: a slice accepted as a density slice has a non-decreasing CDF over the whole payoff scan range', () => {
-  // density.ts: "The CDF is monotone only where g(k) >= 0, which butterflyCheck tests, hence DensitySlice".
-  // buildSlice checks g(k) only on [kLo - 0.1, kHi + 0.1], but analyze() integrates the CDF over 0.02 x to 4 x spot
-  // (PAYOFF_SCAN) and quantile() searches k in [-5, 5].
+test('a slice whose implied density goes negative in the wings is not offered as a density slice', () => {
+  // The fixture's SVI fit has g(k) >= 0 inside the quoted band but a negative density further out, where the
+  // payoff scan (0.02 x to 4 x) and quantile() read the CDF. isDensitySlice must refuse it so callers fall back
+  // to the lognormal; any slice it does accept must have a non-decreasing CDF over the whole scan range.
   const s = buildSlice('25DEC26', quotes);
-  expect(s !== null && isDensitySlice(s), 'the fixture slice should fit and pass the butterfly check inside its band');
-  if (s === null || !isDensitySlice(s)) return;
+  expect(s !== null && s.arb?.ok === true, 'the fixture should fit and pass the butterfly check inside its band');
+  if (s === null) return;
+  if (!isDensitySlice(s)) return;
   let prev = 0;
   let worst = 0;
   let at = 0;
@@ -76,7 +74,12 @@ test('webmath-21: a slice accepted as a density slice has a non-decreasing CDF o
     }
     prev = p;
   }
-  expect(worst >= -1e-9, `P(S < K) falls by ${(-worst).toExponential(2)} between neighbouring strikes near K = ${at.toFixed(0)} (${((at / F - 1) * 100).toFixed(0)}% from the forward): a negative density, outside the checked band [${s.kLo.toFixed(2)}, ${s.kHi.toFixed(2)}] +/- 0.1`);
+  expect(worst >= -1e-9, `P(S < K) falls by ${(-worst).toExponential(2)} near K = ${at.toFixed(0)} (${((at / F - 1) * 100).toFixed(0)}% from the forward)`);
+});
+
+test('the fixture slice is refused as a density slice', () => {
+  const s = buildSlice('25DEC26', quotes);
+  expect(s !== null && !isDensitySlice(s), 'isDensitySlice accepted a slice with a negative density in its wings');
 });
 
 console.log(`smile.check: ${passed} passed, ${failed} failed`);
