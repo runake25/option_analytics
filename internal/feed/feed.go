@@ -294,9 +294,3 @@ func (f *Feed) Status() map[string]any {
 		"data_age_seconds": age,
 	}
 }
-
-// GetWorkerPoolMonitor satisfies api.WebSocketClient; there is no worker pool anymore.
-func (f *Feed) GetWorkerPoolMonitor() *metrics.WorkerPoolMonitor { return nil }
-
-// GetFreshnessTracker satisfies api.WebSocketClient.
-func (f *Feed) GetFreshnessTracker() *metrics.FreshnessTracker { return f.freshness }

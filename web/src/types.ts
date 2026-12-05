@@ -29,8 +29,5 @@ export interface OptionData {
   vega: number;
   theta: number;
   rho?: number; // REST only, not on the WebSocket
-  theoretical_price?: number; // REST only, not on the WebSocket
-  price_deviation_pct?: number; // REST only, not on the WebSocket
-  price_deviation_abs?: number; // REST only, not on the WebSocket
   timestamp: string;
 }

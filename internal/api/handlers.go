@@ -32,8 +32,7 @@ type OptionCacheReader interface {
 	GetOptions(ctx context.Context, underlying string, optionType string) ([]*types.OptionState, error)
 }
 
-// GetOptionsHandler returns multiple options from Redis
-// OPTIMIZATION #1: Removed dead fallback code (optStore parameter removed)
+// GetOptionsHandler returns the live option chain, optionally filtered.
 func GetOptionsHandler(optionCache OptionCacheReader) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -81,7 +80,6 @@ func CORSMiddleware(next http.Handler) http.Handler {
 type ComprehensiveMetricsResponse struct {
 	GoRuntime         metrics.GoRuntimeMetrics     `json:"go_runtime"`
 	Latency           metrics.LatencyMetrics       `json:"latency"`
-	WorkerPool        metrics.WorkerPoolMetrics    `json:"worker_pool"`
 	DataFreshness     metrics.DataFreshnessMetrics `json:"data_freshness"`
 	Pipeline          map[string]any               `json:"pipeline,omitempty"` // feed, publisher, clients
 	GoroutineCount    int                          `json:"goroutine_count"`
@@ -95,15 +93,8 @@ type PersistenceWorkerMetrics interface {
 	GetMetrics() map[string]uint64
 }
 
-// WebSocketClient interface for getting WebSocket metrics
-type WebSocketClient interface {
-	GetWorkerPoolMonitor() *metrics.WorkerPoolMonitor
-	GetFreshnessTracker() *metrics.FreshnessTracker
-}
-
 // GetMetricsHandler returns comprehensive performance metrics
-// OPTIMIZATION #8: Removed unused optStore parameter (dead code)
-func GetMetricsHandler(runtimeMonitor *metrics.RuntimeMonitor, latencyTracker *metrics.LatencyTracker, pipeline func() map[string]any, persistenceWorker PersistenceWorkerMetrics, wsClient WebSocketClient, serverStartTime time.Time) http.HandlerFunc {
+func GetMetricsHandler(runtimeMonitor *metrics.RuntimeMonitor, latencyTracker *metrics.LatencyTracker, freshnessTracker *metrics.FreshnessTracker, pipeline func() map[string]any, persistenceWorker PersistenceWorkerMetrics, serverStartTime time.Time) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Get Go runtime metrics
 		runtimeMetrics := runtimeMonitor.GetMetrics()
@@ -122,17 +113,7 @@ func GetMetricsHandler(runtimeMonitor *metrics.RuntimeMonitor, latencyTracker *m
 			persistenceMetrics = map[string]uint64{}
 		}
 
-		// Get worker pool metrics
-		var workerPoolMetrics metrics.WorkerPoolMetrics
-		if wsClient != nil && wsClient.GetWorkerPoolMonitor() != nil {
-			workerPoolMetrics = wsClient.GetWorkerPoolMonitor().GetMetrics()
-		}
-
-		// Get data freshness metrics
-		var freshnessMetrics metrics.DataFreshnessMetrics
-		if wsClient != nil && wsClient.GetFreshnessTracker() != nil {
-			freshnessMetrics = wsClient.GetFreshnessTracker().GetMetrics()
-		}
+		freshnessMetrics := freshnessTracker.GetMetrics()
 
 		var pipelineMetrics map[string]any
 		if pipeline != nil {
@@ -143,7 +124,6 @@ func GetMetricsHandler(runtimeMonitor *metrics.RuntimeMonitor, latencyTracker *m
 		response := ComprehensiveMetricsResponse{
 			GoRuntime:         runtimeMetrics,
 			Latency:           latencyMetrics,
-			WorkerPool:        workerPoolMetrics,
 			DataFreshness:     freshnessMetrics,
 			Pipeline:          pipelineMetrics,
 			GoroutineCount:    runtime.NumGoroutine(),

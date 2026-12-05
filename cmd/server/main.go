@@ -9,7 +9,6 @@ import (
 	"net/http/pprof"
 	"os"
 	"os/signal"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -123,13 +122,10 @@ func main() {
 			"ws_resyncs": wsServer.Resyncs(),
 		}
 	}
-	router.HandleFunc("/api/metrics", api.GetMetricsHandler(metrics.NewRuntimeMonitor(), latencyTracker, pipeline, pwMetrics, deribitFeed, serverStartTime)).Methods("GET")
+	router.HandleFunc("/api/metrics", api.GetMetricsHandler(metrics.NewRuntimeMonitor(), latencyTracker, freshnessTracker, pipeline, pwMetrics, serverStartTime)).Methods("GET")
 
 	if timescaleDB != nil {
 		router.HandleFunc("/api/history/{instrument_name}", api.GetHistoricalDataHandler(timescaleDB.Pool)).Methods("GET")
-		router.HandleFunc("/api/db/stats", func(w http.ResponseWriter, r *http.Request) {
-			writeJSON(w, http.StatusOK, timescaleDB.GetPoolStats())
-		}).Methods("GET")
 	}
 
 	// Liveness: the process is up and can serve. It never depends on an
@@ -161,14 +157,6 @@ func main() {
 		}
 		writeJSON(w, status, map[string]any{"ready": fresh, "checks": checks, "feed": feedStatus})
 	}).Methods("GET", "HEAD")
-
-	router.HandleFunc("/api/debug/info", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"goroutines":        runtime.NumGoroutine(),
-			"websocket_clients": wsServer.GetClientCount(),
-			"feed":              deribitFeed.Status(),
-		})
-	}).Methods("GET")
 
 	router.HandleFunc("/ws", wsServer.HandleWebSocket)
 

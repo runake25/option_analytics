@@ -12,13 +12,13 @@ import (
 )
 
 func TestBatchUsesCompactWireOptions(t *testing.T) {
-	o := types.OptionState{InstrumentName: "BTC-28NOV25-100000-C", Underlying: "BTC", Strike: 100000, Rho: 1.5, TheoreticalPrice: 2}
+	o := types.OptionState{InstrumentName: "BTC-28NOV25-100000-C", Underlying: "BTC", Strike: 100000, Rho: 1.5}
 	b, err := json.Marshal(Batch{Type: "batch", Index: map[string]float64{"BTC": 1}, Options: types.ToWire([]types.OptionState{o})})
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := string(b)
-	if !strings.Contains(s, `"instrument_name":"BTC-28NOV25-100000-C"`) || strings.Contains(s, `"rho"`) || strings.Contains(s, `"theoretical_price"`) {
+	if !strings.Contains(s, `"instrument_name":"BTC-28NOV25-100000-C"`) || strings.Contains(s, `"rho"`) {
 		t.Fatalf("unexpected batch JSON: %s", s)
 	}
 }

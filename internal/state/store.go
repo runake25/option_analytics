@@ -387,16 +387,5 @@ func (s *Store) recomputeLocked(e *entry) {
 	if o.MarkPriceUSD > 0 && -o.Theta > o.MarkPriceUSD {
 		o.Theta = -o.MarkPriceUSD
 	}
-
-	// Theoretical value: Black-76 on the forward with zero rate, on the same clock
-	// as the Greeks. It reproduces the mark up to Deribit's rounding of price/IV.
-	o.TheoreticalPrice, o.PriceDeviationAbs, o.PriceDeviationPct = 0, 0, 0
-	if F > 0 && sigma > 0 && o.MarkPrice > 0 {
-		o.TheoreticalPrice = compute.Black76(F, K, T, sigma, isCall)
-		if o.TheoreticalPrice > 0 {
-			o.PriceDeviationAbs = o.MarkPriceUSD - o.TheoreticalPrice
-			o.PriceDeviationPct = o.PriceDeviationAbs / o.TheoreticalPrice * 100
-		}
-	}
 	s.markDirtyLocked(o.InstrumentName)
 }

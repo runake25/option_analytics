@@ -95,18 +95,6 @@ func TestThetaCappedAtOptionValue(t *testing.T) {
 	}
 }
 
-func TestTheoreticalMatchesMarkAtZeroRate(t *testing.T) {
-	s := newTestStore()
-	s.ApplyBookSummary(book())
-	opts, _ := s.GetOptions(context.Background(), "", "")
-	o := opts[0]
-	// Theo is Black-76 on the forward from the mark IV, so it reproduces the mark up to
-	// Deribit's rounding of mark price (4 dp) and IV (2 dp).
-	if math.Abs(o.PriceDeviationPct) > 1 {
-		t.Errorf("theo %.4f vs mark %.4f: deviation %.3f%%", o.TheoreticalPrice, o.MarkPriceUSD, o.PriceDeviationPct)
-	}
-}
-
 func TestQuoteIVHiddenWhenVegaVanishes(t *testing.T) {
 	s := New()
 	now := time.Date(2026, 11, 20, 5, 0, 0, 0, time.UTC) // 3h before the 20NOV26 expiry
