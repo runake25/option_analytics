@@ -222,7 +222,6 @@ function ReliabilityPanel({ m, h, live, tone }: { m: Metrics; h: Sample[]; live:
   const err = pub?.last_redis_error || 'None';
   const errors = m.persistence_worker?.errors_count ?? 0;
   const snapPerMin = m.uptime_seconds > 0 ? ((m.persistence_worker?.snapshots_written ?? 0) / m.uptime_seconds) * 60 : null;
-  const restPoll = series(h, (x) => x.pipeline?.feed.last_poll_ms);
   const reconnects = feed?.reconnects ?? 0;
   return (
     <Panel title="Reliability">
@@ -234,11 +233,9 @@ function ReliabilityPanel({ m, h, live, tone }: { m: Metrics; h: Sample[]; live:
         <Group title="Feed" />
         <Row label="Stream reconnects" tip="Times the Deribit stream reconnected since the service started; each is a short gap." value={num0(reconnects)} tone={countTone(reconnects)} />
         <Row
-          label="REST poll"
-          tip="Order books come from a periodic REST poll; marks and IV come from the stream. The value is how long the last poll took."
-          sub={`every ${feed?.poll_interval_s ?? DASH} s`}
-          value={`${feed?.last_poll_ms ?? DASH} ms`}
-          trend={<Trend values={restPoll} fmt={(v) => `${num0(v)} ms`} label="REST poll" />}
+          label="Stream connections"
+          tip="Deribit WebSocket connections the service holds open. Every option streams from its own ticker (quotes, sizes, mark, IV, open interest, volume) and the tickers are spread across these connections."
+          value={feed?.shards === undefined ? DASH : num0(feed.shards)}
         />
         <Group title="Redis and history" />
         <Row

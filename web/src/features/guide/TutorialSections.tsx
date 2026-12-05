@@ -275,8 +275,8 @@ export function SystemSection() {
       <Terms
         items={[
           ['Healthy', 'Working as designed.'],
-          ['Watch', 'Working, but a figure is outside its normal range, for example data 3 to 10 seconds old or a few recent Redis fallbacks. Worth a look if it persists.'],
-          ['Degraded', 'Data still reaches you, but late, partly or through a fallback path: data 10 to 30 seconds old, this tab polling over HTTP instead of streaming, or Redis failing on 10% or more of batches.'],
+          ['Watch', 'Working, but a figure is outside its normal range, for example data 2 to 5 seconds old or a few recent Redis fallbacks. Worth a look if it persists.'],
+          ['Degraded', 'Data still reaches you, but late, partly or through a fallback path: data 5 to 30 seconds old, this tab polling over HTTP instead of streaming, or Redis failing on 10% or more of batches.'],
           ['Down', 'Live data is not reaching you or cannot be confirmed: the Deribit stream disconnected, data 30 seconds old or more (the server’s own readiness limit), no contracts priced, the publisher stalled, this tab offline, or the metrics endpoint not answering for 30 seconds.'],
           ['Unknown', 'No reading yet, for instance while the first metrics reading loads.'],
         ]}
@@ -291,7 +291,7 @@ export function SystemSection() {
         Below the summary are the numbers an engineer running the pipeline looks at. <span className="font-medium">Latency</span> is a percentile table per stage (exchange to
         store, stream handling, and publish to this tab, measured in your browser from the server’s publish time), with a trend of the 95th. <span className="font-medium">Throughput</span>{' '}
         covers messages in, updates handled, batches out and bytes published. <span className="font-medium">Reliability</span> counts sequence gaps and resyncs, stream
-        reconnects, the REST poll, Redis fallbacks and history write errors since start, with the change while the page has been open. <span className="font-medium">Runtime and jobs</span> shows garbage collection, heap,
+        reconnects, Deribit stream connections, Redis fallbacks and history write errors since start, with the change while the page has been open. <span className="font-medium">Runtime and jobs</span> shows garbage collection, heap,
         goroutines and the Bates calibration’s wall time against its 3 second budget. Trends cover what the page has seen. The status bar at the bottom of every page shows the
         short version: connection, mark and bid/ask age. The latest Bates fit and its parameters live on the Volatility page.
       </p>
