@@ -1,6 +1,5 @@
-// Audit checks: one failing check per finding in .audit/findings-mcp.md. Each message starts with the finding ID.
-// Run: cd mcp && node scripts/check.mjs src/audit.check.ts
-// Transport findings are in scripts/audit-transport.mjs (they need a running server).
+// Behaviour checks for the read pipeline and tool results: payoff extremes, expiry, forward, IV, rounding, last-good fit, stale rows.
+// Transport behaviour is in scripts/audit-transport.mjs (it needs a running server).
 import { buildSnapshot, createMarket, parseIndex, parseModel, parseOptions, type Snapshot } from './market';
 import { inputSchema, round, toCallResult, usd, type Ctx } from './contract';
 import { FIXTURE_NOW, FIXTURE_SITE, fixtureSnapshot, readFixture } from './testdata';
@@ -40,9 +39,9 @@ const snap = fixtureSnapshot();
 const price = (args: Record<string, unknown>, s = snap, now = FIXTURE_NOW) => run(s, 'price_strategy', { underlying: 'BTC', ...args }, now);
 const leg = (side: 'long' | 'short', type: 'call' | 'put', strike: number, size: number, expiry = '25DEC26') => ({ side, type, strike, expiry, size });
 
-// mcp-01: max profit and max loss are read off a 1200-step log grid, so a peak or valley that sits at a strike between
+// max profit and max loss are read off a 1200-step log grid, so a peak or valley that sits at a strike between
 // two grid points is missed. Closed forms: the butterfly's peak is at the middle strike, the straddle's valley at its strike.
-await finding('mcp-01-extremum-grid-misses-kink', () => {
+await finding('extremum-grid-misses-kink', () => {
   const fly = price({ pricing: 'mark', legs: [leg('long', 'call', 50000, 1), leg('short', 'call', 52000, 2), leg('long', 'call', 54000, 1)] });
   const straddle = price({ pricing: 'mark', legs: [leg('long', 'call', 52000, 1), leg('long', 'put', 52000, 1)] });
   if (!fly.ok || !straddle.ok) return [false, 'both books price'];
@@ -55,9 +54,9 @@ await finding('mcp-01-extremum-grid-misses-kink', () => {
   return [a <= 0.03 && b <= 0.03, `butterfly max_profit_usd ${fly.data.max_profit_usd} vs ${flyMax.toFixed(2)} (off ${a.toFixed(2)}); straddle max_loss_usd ${straddle.data.max_loss_usd} vs ${strLoss.toFixed(2)} (off ${b.toFixed(2)})`];
 });
 
-// mcp-02: breakevens are interpolated between the same grid points, so a cheap option whose strike falls in the same
+// breakevens are interpolated between the same grid points, so a cheap option whose strike falls in the same
 // cell as its breakeven reports one below the strike. Closed form for a long call: strike + (premium + fees) / size.
-await finding('mcp-02-breakeven-interpolated-across-kink', () => {
+await finding('breakeven-interpolated-across-kink', () => {
   const size = 0.1;
   const r = price({ pricing: 'market', legs: [leg('long', 'call', 67000, size, '5DEC26')] });
   if (!r.ok) return [false, 'prices'];
@@ -83,10 +82,10 @@ await finding('mcp-02-breakeven-interpolated-across-kink', () => {
   return [Math.abs(got - exact) <= 0.25 && bad === 0, `BTC 5DEC26 67000 call breakeven ${got} vs ${exact.toFixed(2)}; ${bad} of ${n} single long calls off by more than $0.25, worst $${worst.toFixed(2)}`];
 });
 
-// mcp-03: the tools take `now` from the clock but the snapshot from the last read (served for up to 5 minutes when the
+// the tools take `now` from the clock but the snapshot from the last read (served for up to 5 minutes when the
 // backend is down, and for 1.5 s otherwise). An expiry whose 08:00 UTC settlement has passed is still listed with
 // negative days, and a book can still be priced on it.
-await finding('mcp-03-expired-expiry-still-listed-and-priceable', () => {
+await finding('expired-expiry-still-listed-and-priceable', () => {
   const later = FIXTURE_NOW + 3 * 3_600_000; // 08:32 UTC on 2026-12-04, after the 4DEC26 settlement at 08:00
   const sn = run(snap, 'get_market_snapshot', { underlying: 'ETH' }, later);
   const chain = run(snap, 'get_chain', { underlying: 'ETH', expiry: '4DEC26' }, later);
@@ -95,9 +94,9 @@ await finding('mcp-03-expired-expiry-still-listed-and-priceable', () => {
   return [negative.length === 0 && !chain.ok && !strat.ok, `expired expiries listed: [${negative.join(', ')}]; get_chain 4DEC26 ok=${chain.ok}; price_strategy on 4DEC26 ok=${strat.ok}`];
 });
 
-// mcp-04: one expiry, one read, four tools, and `forward_usd` is not one number: the snapshot, chain and distribution
+// one expiry, one read, four tools, and `forward_usd` is not one number: the snapshot, chain and distribution
 // take the first row's underlying_price, the surface takes the median over the expiry's rows (the slice).
-await finding('mcp-04-forward-differs-between-tools', () => {
+await finding('forward-differs-between-tools', () => {
   const diffs: string[] = [];
   for (const u of ['BTC', 'ETH'] as const) {
     const ms = run(snap, 'get_market_snapshot', { underlying: u });
@@ -114,8 +113,8 @@ await finding('mcp-04-forward-differs-between-tools', () => {
   return [diffs.length === 0, `${diffs.length} expiries with differing forward_usd (snapshot/surface/chain/distribution): ${diffs.slice(0, 3).join('; ')}`];
 });
 
-// mcp-05: get_chain prints a floor quote's IV as null ("their IV prints null"; shownIv); price_strategy prints the raw one.
-await finding('mcp-05-floor-quote-leg-prints-iv', () => {
+// get_chain prints a floor quote's IV as null ("their IV prints null"; shownIv); price_strategy prints the raw one.
+await finding('floor-quote-leg-prints-iv', () => {
   const chain = run(snap, 'get_chain', { underlying: 'BTC', expiry: '4DEC26', detail: 'full' });
   const r = run(snap, 'price_strategy', { underlying: 'BTC', legs: [leg('long', 'put', 40000, 0.1, '4DEC26')] });
   if (!chain.ok || !r.ok) return [false, 'tools run'];
@@ -125,9 +124,9 @@ await finding('mcp-05-floor-quote-leg-prints-iv', () => {
   return [chain.data.floor_quotes.includes('BTC-4DEC26-40000-P') && putIv === null && legIv === null, `BTC-4DEC26-40000-P is a floor quote: get_chain put_mark_iv ${putIv}, price_strategy mark_iv ${legIv}`];
 });
 
-// mcp-06: rounding is not symmetric about zero: Math.round rounds ties toward +Infinity, so a credit and the equal debit
+// rounding is not symmetric about zero: Math.round rounds ties toward +Infinity, so a credit and the equal debit
 // print different magnitudes (round(-0.125, 2) is -0.12, round(0.125, 2) is 0.13).
-await finding('mcp-06-rounding-not-symmetric', () => {
+await finding('rounding-not-symmetric', () => {
   const cases: Array<[number, number]> = [
     [0.125, 2],
     [2.5, 0],
@@ -137,9 +136,9 @@ await finding('mcp-06-rounding-not-symmetric', () => {
   return [bad.length === 0 && usd(-0.125) === -usd(0.125), bad.join('; ')];
 });
 
-// mcp-11: the Bates fit is kept when the model endpoint fails, but dropped when it answers 200 with a body that does
+// the Bates fit is kept when the model endpoint fails, but dropped when it answers 200 with a body that does
 // not parse, and the call then says "No Bates fit yet" for a fit that existed a minute ago.
-await finding('mcp-11-bates-fit-dropped-on-unparseable-model', async () => {
+await finding('bates-fit-dropped-on-unparseable-model', async () => {
   const body = (path: string, model: unknown): Response | undefined =>
     path === '/api/options' ? new Response(JSON.stringify(readFixture('options'))) : path === '/api/index-prices' ? new Response(JSON.stringify(readFixture('index-prices'))) : path === '/api/model/BTC' ? new Response(JSON.stringify(model)) : undefined;
   const scenario = async (mode: 'garbage' | 'down'): Promise<boolean> => {
@@ -165,9 +164,9 @@ await finding('mcp-11-bates-fit-dropped-on-unparseable-model', async () => {
   return [keptOnDown && keptOnGarbage, `last-good fit kept when the model endpoint is down: ${keptOnDown}; when it returns 200 with an unparseable body: ${keptOnGarbage}`];
 });
 
-// mcp-12: a row with no forward (underlying_price 0) passes the row schema. summarizeExpiries takes the expiry's forward
+// a row with no forward (underlying_price 0) passes the row schema. summarizeExpiries takes the expiry's forward
 // from the FIRST row, so one such row sets forward_usd to 0 for the whole expiry.
-await finding('mcp-12-zero-underlying-price-row-sets-forward', () => {
+await finding('zero-underlying-price-row-sets-forward', () => {
   const raw = readFixture('options');
   if (!Array.isArray(raw)) return [false, 'fixture is an array'];
   const rows = raw.map((r: unknown) => (isRecord(r) ? { ...r } : r));
@@ -185,9 +184,9 @@ await finding('mcp-12-zero-underlying-price-row-sets-forward', () => {
   return [Math.abs(fwd / s.markets.BTC.index - 1) < 0.01, `25DEC26 forward_usd ${fwd} with the index at ${s.markets.BTC.index}; ${parsed.dropped} rows dropped`];
 });
 
-// mcp-13: as_of is the newest row timestamp, so one row stamped in the future turns the stale_quotes warning off for the
+// as_of is the newest row timestamp, so one row stamped in the future turns the stale_quotes warning off for the
 // whole read, and as_of reports a time that has not happened.
-await finding('mcp-13-one-future-timestamp-hides-stale-quotes', () => {
+await finding('one-future-timestamp-hides-stale-quotes', () => {
   const raw = readFixture('options');
   if (!Array.isArray(raw)) return [false, 'fixture is an array'];
   const rows = raw.map((r: unknown, i: number) => (isRecord(r) && i === 0 ? { ...r, timestamp: '2099-01-01T00:00:00.000Z' } : r));
@@ -202,5 +201,5 @@ await finding('mcp-13-one-future-timestamp-hides-stale-quotes', () => {
   return [r.warnings.includes('stale_quotes') && Date.parse(r.as_of) <= now, `as_of ${r.as_of}, warnings [${r.warnings.join(', ')}] with 979 of 980 quotes 10 minutes old`];
 });
 
-console.log(`audit.check: ${passes} passed, ${failures} failed`);
+console.log(`behaviour.check: ${passes} passed, ${failures} failed`);
 if (failures) throw new Error(`${failures} check(s) failed`);

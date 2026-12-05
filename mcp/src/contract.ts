@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { parseExpiry } from '../../web/src/lib/expiry';
 import type { Underlying } from '../../web/src/lib/options';
+import { liveSnapshot } from './live';
 import type { Snapshot } from './market';
 
 export const SOURCE = 'deribit';
@@ -9,7 +10,8 @@ export const STALE_MS = 60_000;
 
 export const round = (v: number, dp: number): number => {
   const f = 10 ** dp;
-  return Math.round(v * f) / f + 0;
+  // Half away from zero, so a credit and the matching debit print the same magnitude.
+  return (Math.sign(v) * Math.round(Math.abs(v) * f)) / f + 0;
 };
 
 /** Deribit IV in percent (45.5) to a decimal (0.455). null when missing or non-positive. */
@@ -180,6 +182,10 @@ export interface Tool<I extends z.ZodRawShape = z.ZodRawShape, D extends z.ZodTy
   data: D;
   run(ctx: Ctx, input: z.infer<z.ZodObject<I>>): Outcome<z.infer<D>>;
 }
-export const defineTool = <I extends z.ZodRawShape, D extends z.ZodType>(t: Tool<I, D>): Tool<I, D> => t;
+/** Every tool runs against the read as it stands at ctx.now: expiries settled since the read are gone (see liveSnapshot). */
+export const defineTool = <I extends z.ZodRawShape, D extends z.ZodType>(t: Tool<I, D>): Tool<I, D> => ({
+  ...t,
+  run: (ctx, input) => t.run({ ...ctx, snapshot: liveSnapshot(ctx.snapshot, ctx.now) }, input),
+});
 
 export const inputSchema = <I extends z.ZodRawShape>(t: Tool<I>) => z.strictObject(t.input);

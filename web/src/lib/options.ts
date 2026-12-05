@@ -140,6 +140,17 @@ export interface ExpirySummary {
   count: number;
 }
 
+/**
+ * The expiry's forward: the median of its rows' underlying_price, so it does not depend on row order or on one stray
+ * row. The vol slice fits against the same median.
+ */
+export function expiryForward(list: readonly OptionData[]): number {
+  const px = list.map((o) => o.underlying_price).filter((v) => v > 0).sort((a, b) => a - b);
+  if (!px.length) return list[0].underlying_price;
+  const m = px.length >> 1;
+  return px.length % 2 ? px[m] : (px[m - 1] + px[m]) / 2;
+}
+
 /** One entry per expiry for an underlying, sorted by date. */
 export function summarizeExpiries(options: OptionData[], underlying: Underlying): ExpirySummary[] {
   const by = new Map<string, OptionData[]>();
@@ -151,7 +162,7 @@ export function summarizeExpiries(options: OptionData[], underlying: Underlying)
   }
   const out: ExpirySummary[] = [];
   for (const [code, list] of by) {
-    const forward = list[0].underlying_price;
+    const forward = expiryForward(list);
     let best = list[0];
     let volumeUsd = 0;
     let openInterest = 0;

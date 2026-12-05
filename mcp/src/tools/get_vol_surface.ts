@@ -66,7 +66,7 @@ export const getVolSurface = defineTool({
       return {
         ...expiryRef(e.summary.code),
         days: toDays(e.summary.time - ctx.now),
-        forward_usd: usd(s?.forward ?? e.summary.forward),
+        forward_usd: usd(e.summary.forward),
         svi:
           s && fit
             ? { atm_iv: iv(s.atmIv), rr25_iv: ivDiff(s.rr25), bf25_iv: ivDiff(s.bf25), rmse_vol_pts: volPts(fit.rmseVolPts), butterfly_arb: !s.arb?.ok }
