@@ -41,7 +41,7 @@ const leg = (side: 'long' | 'short', type: 'call' | 'put', strike: number, size:
 
 // max profit and max loss are read off a 1200-step log grid, so a peak or valley that sits at a strike between
 // two grid points is missed. Closed forms: the butterfly's peak is at the middle strike, the straddle's valley at its strike.
-await finding('extremum-grid-misses-kink', () => {
+await finding('extremes-exact-at-strike-kinks', () => {
   const fly = price({ pricing: 'mark', legs: [leg('long', 'call', 50000, 1), leg('short', 'call', 52000, 2), leg('long', 'call', 54000, 1)] });
   const straddle = price({ pricing: 'mark', legs: [leg('long', 'call', 52000, 1), leg('long', 'put', 52000, 1)] });
   if (!fly.ok || !straddle.ok) return [false, 'both books price'];
@@ -56,7 +56,7 @@ await finding('extremum-grid-misses-kink', () => {
 
 // breakevens are interpolated between the same grid points, so a cheap option whose strike falls in the same
 // cell as its breakeven reports one below the strike. Closed form for a long call: strike + (premium + fees) / size.
-await finding('breakeven-interpolated-across-kink', () => {
+await finding('breakeven-exact-at-strike-kink', () => {
   const size = 0.1;
   const r = price({ pricing: 'market', legs: [leg('long', 'call', 67000, size, '5DEC26')] });
   if (!r.ok) return [false, 'prices'];
@@ -85,7 +85,7 @@ await finding('breakeven-interpolated-across-kink', () => {
 // the tools take `now` from the clock but the snapshot from the last read (served for up to 5 minutes when the
 // backend is down, and for 1.5 s otherwise). An expiry whose 08:00 UTC settlement has passed is still listed with
 // negative days, and a book can still be priced on it.
-await finding('expired-expiry-still-listed-and-priceable', () => {
+await finding('settled-expiry-not-listed-or-priceable', () => {
   const later = FIXTURE_NOW + 3 * 3_600_000; // 08:32 UTC on 2026-12-04, after the 4DEC26 settlement at 08:00
   const sn = run(snap, 'get_market_snapshot', { underlying: 'ETH' }, later);
   const chain = run(snap, 'get_chain', { underlying: 'ETH', expiry: '4DEC26' }, later);
@@ -96,7 +96,7 @@ await finding('expired-expiry-still-listed-and-priceable', () => {
 
 // one expiry, one read, four tools, and `forward_usd` is not one number: the snapshot, chain and distribution
 // take the first row's underlying_price, the surface takes the median over the expiry's rows (the slice).
-await finding('forward-differs-between-tools', () => {
+await finding('one-forward-per-expiry-across-tools', () => {
   const diffs: string[] = [];
   for (const u of ['BTC', 'ETH'] as const) {
     const ms = run(snap, 'get_market_snapshot', { underlying: u });
@@ -114,7 +114,7 @@ await finding('forward-differs-between-tools', () => {
 });
 
 // get_chain prints a floor quote's IV as null ("their IV prints null"; shownIv); price_strategy prints the raw one.
-await finding('floor-quote-leg-prints-iv', () => {
+await finding('floor-quote-leg-iv-is-null', () => {
   const chain = run(snap, 'get_chain', { underlying: 'BTC', expiry: '4DEC26', detail: 'full' });
   const r = run(snap, 'price_strategy', { underlying: 'BTC', legs: [leg('long', 'put', 40000, 0.1, '4DEC26')] });
   if (!chain.ok || !r.ok) return [false, 'tools run'];
@@ -126,7 +126,7 @@ await finding('floor-quote-leg-prints-iv', () => {
 
 // rounding is not symmetric about zero: Math.round rounds ties toward +Infinity, so a credit and the equal debit
 // print different magnitudes (round(-0.125, 2) is -0.12, round(0.125, 2) is 0.13).
-await finding('rounding-not-symmetric', () => {
+await finding('rounding-symmetric-about-zero', () => {
   const cases: Array<[number, number]> = [
     [0.125, 2],
     [2.5, 0],
@@ -138,7 +138,7 @@ await finding('rounding-not-symmetric', () => {
 
 // the Bates fit is kept when the model endpoint fails, but dropped when it answers 200 with a body that does
 // not parse, and the call then says "No Bates fit yet" for a fit that existed a minute ago.
-await finding('bates-fit-dropped-on-unparseable-model', async () => {
+await finding('bates-fit-kept-on-unparseable-model', async () => {
   const body = (path: string, model: unknown): Response | undefined =>
     path === '/api/options' ? new Response(JSON.stringify(readFixture('options'))) : path === '/api/index-prices' ? new Response(JSON.stringify(readFixture('index-prices'))) : path === '/api/model/BTC' ? new Response(JSON.stringify(model)) : undefined;
   const scenario = async (mode: 'garbage' | 'down'): Promise<boolean> => {
@@ -166,7 +166,7 @@ await finding('bates-fit-dropped-on-unparseable-model', async () => {
 
 // a row with no forward (underlying_price 0) passes the row schema. summarizeExpiries takes the expiry's forward
 // from the FIRST row, so one such row sets forward_usd to 0 for the whole expiry.
-await finding('zero-underlying-price-row-sets-forward', () => {
+await finding('zero-underlying-price-row-is-dropped', () => {
   const raw = readFixture('options');
   if (!Array.isArray(raw)) return [false, 'fixture is an array'];
   const rows = raw.map((r: unknown) => (isRecord(r) ? { ...r } : r));
@@ -186,7 +186,7 @@ await finding('zero-underlying-price-row-sets-forward', () => {
 
 // as_of is the newest row timestamp, so one row stamped in the future turns the stale_quotes warning off for the
 // whole read, and as_of reports a time that has not happened.
-await finding('one-future-timestamp-hides-stale-quotes', () => {
+await finding('future-row-timestamp-keeps-stale-quotes-warning', () => {
   const raw = readFixture('options');
   if (!Array.isArray(raw)) return [false, 'fixture is an array'];
   const rows = raw.map((r: unknown, i: number) => (isRecord(r) && i === 0 ? { ...r, timestamp: '2099-01-01T00:00:00.000Z' } : r));

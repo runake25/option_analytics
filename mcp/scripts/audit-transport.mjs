@@ -68,19 +68,19 @@ const post = (host, body) =>
   const s = await startHttp({ HOST: '127.0.0.1' });
   const a = await raw(s.port, `GET /// HTTP/1.1\r\nHost: 127.0.0.1:${s.port}\r\nConnection: close\r\n\r\n`);
   const b = await raw(s.port, `GET /\\ HTTP/1.1\r\nHost: 127.0.0.1:${s.port}\r\nConnection: close\r\n\r\n`);
-  report(a.status >= 400 && a.status < 500 && b.status >= 400 && b.status < 500, `unparseable-request-target-is-500: GET /// -> ${a.status}, GET /\\ -> ${b.status}; server log: ${/Invalid URL/.test(s.log()) ? 'logged "Invalid URL" stack' : 'quiet'}`);
+  report(a.status >= 400 && a.status < 500 && b.status >= 400 && b.status < 500, `unparseable-request-target-is-404: GET /// -> ${a.status}, GET /\\ -> ${b.status}; server log: ${/Invalid URL/.test(s.log()) ? 'logged "Invalid URL" stack' : 'quiet'}`);
 
   // host names are case-insensitive (RFC 3986 section 3.2.2, RFC 9110 section 7.2); the Host check compares bytes.
   const lower = await raw(s.port, post(`localhost:${s.port}`, LIST_TOOLS));
   const upper = await raw(s.port, post(`LOCALHOST:${s.port}`, LIST_TOOLS));
-  report(lower.status === 200 && upper.status === 200, `host-check-is-case-sensitive: Host localhost -> ${lower.status}, Host LOCALHOST -> ${upper.status}`);
+  report(lower.status === 200 && upper.status === 200, `host-check-ignores-case: Host localhost -> ${lower.status}, Host LOCALHOST -> ${upper.status}`);
 
   // "64 KB body cap". Without a Content-Length the server cannot refuse up front, but it should answer 413 as soon
   // as the body passes 64 KB; it reads (and discards) the rest of the stream first, so the answer comes only when the sender stops.
   const big = 'a'.repeat(70_000);
   const chunked = `POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:${s.port}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n${big.length.toString(16)}\r\n${big}\r\n`;
   const over = await raw(s.port, chunked, { waitMs: 1_500 });
-  report(over.status === 413, `body-cap-drains-whole-stream: 70 KB sent, stream left open for 1.5 s -> status ${over.status || 'none yet'}`);
+  report(over.status === 413, `body-cap-answers-413-at-the-cap: 70 KB sent, stream left open for 1.5 s -> status ${over.status || 'none yet'}`);
   s.stop();
 }
 
@@ -94,7 +94,7 @@ const post = (host, body) =>
   const probe = external ?? '::1';
   const reached = await raw(s.port, post(`${probe}:${s.port}`, LIST_TOOLS), { host: probe });
   const evil = await raw(s.port, post(`evil.example:${s.port}`, LIST_TOOLS), { host: '127.0.0.1' });
-  report(reached.status === 0 && evil.status === 403, `empty-host-binds-all-interfaces: HOST="" reached on ${probe} -> ${reached.status || reached.error}; Host evil.example -> ${evil.status}; log: ${s.log().trim().split('\n')[0]}`);
+  report(reached.status === 0 && evil.status === 403, `empty-host-uses-loopback: HOST="" reached on ${probe} -> ${reached.status || reached.error}; Host evil.example -> ${evil.status}; log: ${s.log().trim().split('\n')[0]}`);
   s.stop();
 }
 
@@ -110,7 +110,7 @@ const post = (host, body) =>
   child.on('exit', (code) => (exited = code));
   child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'audit', version: '0' } } })}\n`);
   await pause(1_500);
-  report(exited === null && out.includes('"serverInfo"'), `stdio-rejects-unused-port: PORT=not-a-port, stdio -> ${exited === null ? 'running' : `exit ${exited}`}${err ? `; stderr: ${err.split('\n')[0]}` : ''}`);
+  report(exited === null && out.includes('"serverInfo"'), `stdio-ignores-unused-port: PORT=not-a-port, stdio -> ${exited === null ? 'running' : `exit ${exited}`}${err ? `; stderr: ${err.split('\n')[0]}` : ''}`);
   child.kill();
 }
 
