@@ -24,6 +24,9 @@ type DataFreshnessMetrics struct {
 	LastUpdateMs int64   `json:"last_update_ms"` // Last data timestamp
 }
 
+// maxRecordedLatency caps a single sample.
+const maxRecordedLatency = time.Hour
+
 // FreshnessTracker tracks data freshness (exchange timestamp → processing time)
 type FreshnessTracker struct {
 	mu         sync.RWMutex
@@ -49,7 +52,6 @@ func NewFreshnessTracker(maxSamples int) *FreshnessTracker {
 		head:       0,
 		maxSamples: maxSamples,
 		filled:     false,
-		lastUpdate: time.Now(),
 	}
 }
 
@@ -60,9 +62,14 @@ func (t *FreshnessTracker) Record(exchangeTimestamp int64) {
 	exchangeTime := time.UnixMilli(exchangeTimestamp)
 	latency := now.Sub(exchangeTime)
 
-	// Sanity check: if latency is negative or > 10 seconds, skip it (bad timestamp)
-	if latency < 0 || latency > 10*time.Second {
+	// A timestamp ahead of our clock is skew, not a measurement: skip it. A feed that is far behind is
+	// exactly what this gauge must show, so late samples are kept, capped so one bogus timestamp
+	// (0, or a unit mix-up) cannot dominate the mean.
+	if latency < 0 {
 		return
+	}
+	if latency > maxRecordedLatency {
+		latency = maxRecordedLatency
 	}
 
 	t.mu.Lock()
@@ -90,10 +97,14 @@ func (t *FreshnessTracker) GetMetrics() DataFreshnessMetrics {
 		sampleCount = t.maxSamples
 	}
 
+	// LastUpdateMs stays 0 until a sample arrives, so an idle tracker does not look freshly updated.
+	var lastUpdateMs int64
+	if !t.lastUpdate.IsZero() {
+		lastUpdateMs = t.lastUpdate.UnixMilli()
+	}
+
 	if sampleCount == 0 {
-		return DataFreshnessMetrics{
-			LastUpdateMs: t.lastUpdate.UnixMilli(),
-		}
+		return DataFreshnessMetrics{LastUpdateMs: lastUpdateMs}
 	}
 
 	// OPTIMIZATION: Get slice from pool (zero allocation)
@@ -126,6 +137,6 @@ func (t *FreshnessTracker) GetMetrics() DataFreshnessMetrics {
 		P99Us:        float64(p99.Microseconds()),
 		MeanUs:       float64(mean.Microseconds()),
 		Count:        sampleCount,
-		LastUpdateMs: t.lastUpdate.UnixMilli(),
+		LastUpdateMs: lastUpdateMs,
 	}
 }
