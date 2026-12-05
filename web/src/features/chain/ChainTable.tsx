@@ -15,10 +15,10 @@ type Unit = 'usd' | 'coin';
 
 const ROW_H = 26;
 
-/** Second line under a column label: what clicking a quote does, said as a simulation on the column itself. */
+/** Second line under a column label: which price is yours, in plain words. */
 const SUBLABEL: Partial<Record<CellKey, { text: string; tone: string }>> = {
-  bid: { text: 'sim sell', tone: 'text-bid' },
-  ask: { text: 'sim buy', tone: 'text-ask' },
+  bid: { text: 'you sell', tone: 'text-bid' },
+  ask: { text: 'you buy', tone: 'text-ask' },
 };
 const CELL = 'relative flex h-full items-center justify-end px-2 num text-[12px]';
 

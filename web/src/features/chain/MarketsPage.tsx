@@ -21,7 +21,7 @@ import { chainMinWidth, COLUMN_DEFS } from './columns';
 import { deltaText, int, price } from '../../lib/format';
 import { ExpiryStrip } from './ExpiryStrip';
 import { expectedMove } from './expiryStats';
-import { expiryDate, expiryShort, ivText, NEAR_DEFAULT, NEAR_SIGMAS, nearTheMoney, strikesWithin } from './shared';
+import { chipDate, expiryDate, expiryShort, ivText, NEAR_DEFAULT, NEAR_SIGMAS, nearTheMoney, strikesWithin } from './shared';
 import { Cart } from './Cart';
 import { useChainKeys } from './useChainKeys';
 
@@ -127,6 +127,8 @@ function useStoredFlag(key: string, fallback: boolean): [boolean, (v: boolean) =
 }
 
 const MS_PER_YEAR = 365 * 86_400_000;
+
+const UNDERLYING_NAME: Record<Underlying, string> = { BTC: 'Bitcoin', ETH: 'Ether' };
 
 /** Columns given up first when the ladder is too narrow to show them all; delta, the one a trader reads, goes last. */
 const DROP_ORDER: ChainColumn[] = ['gamma', 'theta', 'vega', 'vol', 'mark', 'oi', 'iv', 'delta'];
@@ -234,6 +236,8 @@ export function MarketsPage() {
   const book = useActiveBook();
   const byName = useOptionMap();
   const isMobile = useMedia('(max-width: 767px)');
+  // A touch tap on the chain selects; trades go through the selection bar's buttons. A mouse click on a price trades.
+  const touch = useMedia('(pointer: coarse)');
   const [params, setParams] = useSearchParams();
   const now = useNow(30_000);
 
@@ -424,7 +428,8 @@ export function MarketsPage() {
 
   // Columns that fit the ladder's width; the rest are named in the Columns menu, never cut off at the edge.
   const side: Side = isMobile ? mobileSide : 'both';
-  const shownColumns = useMemo(() => fitColumns(prefs.columns, side, tabSize.w), [prefs.columns, side, tabSize.w]);
+  // A phone leaves Delta out: the price columns get the room, and the selection bar names the contract.
+  const shownColumns = useMemo(() => fitColumns(isMobile ? prefs.columns.filter((c) => c !== 'delta') : prefs.columns, side, tabSize.w), [prefs.columns, side, tabSize.w, isMobile]);
   const hiddenColumns = useMemo(() => prefs.columns.filter((c) => !shownColumns.includes(c)), [prefs.columns, shownColumns]);
 
   const lo = chainAll[0]?.strike;
@@ -578,6 +583,11 @@ export function MarketsPage() {
   const header =
     view === 'chain' ? (
       <div className="flex shrink-0 flex-col gap-1.5 rounded-md border border-line bg-panel px-3 py-2">
+        {summary && (
+          <p className="text-[12px] text-muted">
+            {UNDERLYING_NAME[u]} options for {chipDate(summary.code)}. {touch ? 'Tap a row to trade' : 'Click a bid or ask to trade'} (simulated).
+          </p>
+        )}
         {expiries.length > 0 ? (
           <ExpiryStrip expiries={expiries} value={expiry} now={now} onChange={(c) => setParam('exp', c)} />
         ) : (
