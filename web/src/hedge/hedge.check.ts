@@ -69,9 +69,6 @@ function makeChain(): OptionData[] {
           vega: g.vega,
           theta: g.theta,
           rho: 0,
-          theoretical_price: px,
-          price_deviation_pct: 0,
-          price_deviation_abs: 0,
           timestamp: '',
         });
       }

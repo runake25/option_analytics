@@ -464,3 +464,39 @@ func TestRunRetriesTheFirstUniverseLoadUntilDeribitAnswers(t *testing.T) {
 		t.Errorf("listing attempted %d times, want 4 (3 failures then success)", n)
 	}
 }
+
+// A connection that delivered market data was healthy, however briefly, so the
+// next reconnect starts from the first backoff step instead of escalating. The
+// chaos study caught the opposite: a flap followed by an outage left the shard
+// waiting out a 60 s backoff after Deribit was back.
+func TestBackoffResetsOnceAConnectionDeliversData(t *testing.T) {
+	old := initialBackoff
+	initialBackoff = 40 * time.Millisecond
+	t.Cleanup(func() { initialBackoff = old })
+
+	d := newFakeDeribit(t)
+	startFeed(t, d, 1, syntheticNames(3))
+	var gaps []time.Duration
+	for round := 0; round < 5; round++ {
+		eventually(t, "connected", func() bool { return len(d.all()) == round+1 && len(d.all()[round].subscribed()) > 0 })
+		c := d.all()[round]
+		c.push("ticker."+fixtureName+".100ms", json.RawMessage(`{"instrument_name":"`+fixtureName+`","timestamp":1,"mark_price":0.01}`))
+		time.Sleep(20 * time.Millisecond)
+		dropped := time.Now()
+		c.ws.Close()
+		eventually(t, "reconnected", func() bool { return len(d.all()) == round+2 })
+		gaps = append(gaps, time.Since(dropped))
+	}
+	t.Logf("gaps %v", gaps)
+	for i, g := range gaps {
+		if g > 4*initialBackoff {
+			t.Errorf("reconnect %d took %v after a connection that delivered data; want about %v (gaps %v)", i+1, g, initialBackoff, gaps)
+		}
+	}
+}
+
+func TestBackoffIsCappedForAMarketDataFeed(t *testing.T) {
+	if maxBackoff > 10*time.Second {
+		t.Errorf("maxBackoff = %v: after a long outage the feed would stay dark that long once Deribit is back", maxBackoff)
+	}
+}

@@ -6,5 +6,7 @@ const MONTHS: Record<string, number> = {
 export function parseExpiry(code: string): Date | null {
   const m = /^(\d{1,2})([A-Z]{3})(\d{2})$/.exec(code);
   if (!m || !(m[2] in MONTHS)) return null;
-  return new Date(Date.UTC(2000 + Number(m[3]), MONTHS[m[2]], Number(m[1]), 8));
+  const d = new Date(Date.UTC(2000 + Number(m[3]), MONTHS[m[2]], Number(m[1]), 8));
+  // Date.UTC rolls 31FEB26 into March; a code that is not a calendar date is not an expiry.
+  return d.getUTCMonth() === MONTHS[m[2]] && d.getUTCDate() === Number(m[1]) ? d : null;
 }

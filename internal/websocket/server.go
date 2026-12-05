@@ -11,14 +11,10 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/gorilla/websocket"
 
-	"crypto-options-analytics/internal/cache"
 	"crypto-options-analytics/internal/types"
 )
 
 const (
-	// Redis Pub/Sub channel for option updates
-	OptionUpdatesChannel = "option_updates"
-
 	// WebSocket configuration
 	writeWait      = 10 * time.Second
 	pongWait       = 60 * time.Second
@@ -38,19 +34,18 @@ var upgrader = websocket.Upgrader{
 	// message goes out as a PreparedMessage, so it is compressed once for all clients.
 	EnableCompression: true,
 	CheckOrigin: func(r *http.Request) bool {
-		// Allow all origins for development
-		// TODO: Restrict in production
+		// The feed is public market data and the socket carries no cookies or
+		// credentials, so there is nothing for an origin check to protect.
 		return true
 	},
 }
 
-// WSServer manages WebSocket connections and Redis Pub/Sub
+// WSServer owns the set of connected clients and fans batches out to them.
 type WSServer struct {
-	redisClient *cache.RedisClient
-	optionCache OptionCacheReader // Read from Redis for initial snapshot
+	optionCache OptionCacheReader // the live store, read for initial snapshots
 	clients     map[*WSClient]bool
 	clientsMu   sync.RWMutex
-	broadcast   chan []byte
+	broadcast   chan batchMsg
 	register    chan *WSClient
 	unregister  chan *WSClient
 	resyncReq   chan *WSClient     // clients asking the hub for a fresh snapshot
@@ -78,7 +73,14 @@ type snapshotCache struct {
 	count int
 }
 
-// OptionCacheReader interface for reading from Redis
+// batchMsg is one encoded batch with the position the publisher stamped on it.
+type batchMsg struct {
+	seq   uint64
+	epoch int64
+	data  []byte
+}
+
+// OptionCacheReader reads the live option chain for snapshots.
 type OptionCacheReader interface {
 	GetOptions(ctx context.Context, underlying, optionType string) ([]*types.OptionState, error)
 	IndexPrices() map[string]float64
@@ -140,27 +142,23 @@ func (c *WSClient) enqueue(data *websocket.PreparedMessage) bool {
 	}
 }
 
-// NewWSServer creates a new WebSocket server
-// The server context (s.ctx) is initialized here and used for:
-// - Coordinating server shutdown via Stop()
-// - Deriving client contexts so they observe server cancellation
-// - Cancelling Redis pub/sub subscription
-func NewWSServer(redisClient *cache.RedisClient) *WSServer {
+// NewWSServer creates a new WebSocket server. Its context is cancelled by Stop
+// and observed by every client.
+func NewWSServer() *WSServer {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	return &WSServer{
-		redisClient: redisClient,
-		clients:     make(map[*WSClient]bool),
-		broadcast:   make(chan []byte, 64),
-		register:    make(chan *WSClient),
-		unregister:  make(chan *WSClient),
-		resyncReq:   make(chan *WSClient, 16),
-		ctx:         ctx,
-		cancel:      cancel,
+		clients:    make(map[*WSClient]bool),
+		broadcast:  make(chan batchMsg, 64),
+		register:   make(chan *WSClient),
+		unregister: make(chan *WSClient),
+		resyncReq:  make(chan *WSClient, 16),
+		ctx:        ctx,
+		cancel:     cancel,
 	}
 }
 
-// SetOptionCache sets the Redis option cache for reading initial snapshots
+// SetOptionCache sets the source read for initial snapshots.
 func (s *WSServer) SetOptionCache(cache OptionCacheReader) {
 	s.optionCache = cache
 }
@@ -168,14 +166,10 @@ func (s *WSServer) SetOptionCache(cache OptionCacheReader) {
 // Start starts the WebSocket server hub
 func (s *WSServer) Start() {
 	go s.run()
-	go s.subscribeToRedis()
 }
 
 // Stop stops the WebSocket server and all connected clients
-// Cancels s.ctx which propagates to:
-// - All client contexts (derived from s.ctx)
-// - Redis pub/sub subscription
-// - Server run loop
+// Cancels s.ctx, which stops the run loop and every client.
 func (s *WSServer) Stop() {
 	s.cancel()
 }
@@ -217,10 +211,10 @@ func (s *WSServer) run() {
 			s.clientsMu.Unlock()
 			log.Printf("[WSServer] Client disconnected (total: %d)", clientCount)
 
-		case message := <-s.broadcast:
-			s.trackPosition(message)
+		case b := <-s.broadcast:
+			s.lastSeq, s.lastEpoch = b.seq, b.epoch
 			// Frame and compress the batch once; every client queues the same value.
-			prepared, err := websocket.NewPreparedMessage(websocket.TextMessage, message)
+			prepared, err := websocket.NewPreparedMessage(websocket.TextMessage, b.data)
 			if err != nil {
 				log.Printf("[WSServer] Failed to prepare broadcast: %v", err)
 				continue
@@ -240,101 +234,6 @@ func (s *WSServer) run() {
 				client.enqueue(prepared)
 			}
 		}
-	}
-}
-
-// subscribeToRedis subscribes to Redis Pub/Sub and forwards messages to WebSocket clients
-// Automatically reconnects with exponential backoff on failures
-func (s *WSServer) subscribeToRedis() {
-	if s.redisClient == nil {
-		log.Println("[WSServer] Redis not available, Pub/Sub disabled")
-		return
-	}
-
-	const (
-		initialDelay = 1 * time.Second
-		maxDelay     = 30 * time.Second
-	)
-
-	delay := initialDelay
-	attempt := 0
-
-	for {
-		attempt++
-		log.Printf("[WSServer] Redis Pub/Sub connection attempt %d...", attempt)
-
-		// Try to subscribe
-		pubsub := s.redisClient.GetClient().Subscribe(s.ctx, OptionUpdatesChannel)
-
-		// Wait for confirmation
-		_, err := pubsub.Receive(s.ctx)
-		if err != nil {
-			pubsub.Close()
-			log.Printf("[WSServer] Failed to subscribe to Redis (attempt %d): %v", attempt, err)
-
-			// Check if context cancelled (server shutting down)
-			select {
-			case <-s.ctx.Done():
-				return
-			default:
-			}
-
-			// Wait with exponential backoff before retry
-			log.Printf("[WSServer] Retrying Redis subscription in %v...", delay)
-			select {
-			case <-s.ctx.Done():
-				return
-			case <-time.After(delay):
-			}
-
-			// Increase delay for next attempt
-			delay *= 2
-			if delay > maxDelay {
-				delay = maxDelay
-			}
-			continue
-		}
-
-		// Successfully subscribed
-		log.Printf("[WSServer] Successfully subscribed to Redis channel: %s", OptionUpdatesChannel)
-		delay = initialDelay // Reset delay on success
-		attempt = 0
-
-		// Listen for messages
-		ch := pubsub.Channel()
-		disconnected := false
-		messageCount := 0
-
-		for !disconnected {
-			select {
-			case <-s.ctx.Done():
-				pubsub.Close()
-				return
-
-			case msg := <-ch:
-				if msg == nil {
-					// Channel closed, need to reconnect
-					log.Println("[WSServer] Redis Pub/Sub channel closed, reconnecting...")
-					disconnected = true
-					break
-				}
-
-				// Count messages (logging removed for production)
-				messageCount++
-
-				// Forward message to all connected WebSocket clients (non-blocking)
-				select {
-				case s.broadcast <- []byte(msg.Payload):
-					// Message sent
-				default:
-					// Broadcast channel full, drop message
-					log.Println("[WSServer] Broadcast channel full, dropping Redis message")
-				}
-			}
-		}
-
-		pubsub.Close()
-		log.Println("[WSServer] Reconnecting to Redis Pub/Sub...")
 	}
 }
 
@@ -374,20 +273,6 @@ func (s *WSServer) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	client.readPump()
 }
 
-// trackPosition records the seq/epoch of a broadcast batch. Only those two
-// fields are decoded; anything that is not a batch carrying a seq is ignored.
-func (s *WSServer) trackPosition(message []byte) {
-	var h struct {
-		Type  string `json:"type"`
-		Seq   uint64 `json:"seq"`
-		Epoch int64  `json:"epoch"`
-	}
-	if err := sonic.Unmarshal(message, &h); err != nil || h.Type != "batch" || h.Seq == 0 {
-		return
-	}
-	s.lastSeq, s.lastEpoch = h.Seq, h.Epoch
-}
-
 // buildSnapshot returns the prepared snapshot for the current batch position
 // (ok is false when there is nothing to send). It runs on the hub goroutine.
 //
@@ -406,7 +291,7 @@ func (s *WSServer) buildSnapshot() (snap snapshotCache, ok bool) {
 		var err error
 		options, err = s.optionCache.GetOptions(ctx, "", "") // Get all options
 		if err != nil {
-			log.Printf("[WSServer] Failed to get options from Redis: %v", err)
+			log.Printf("[WSServer] Failed to get options: %v", err)
 		}
 	}
 	if len(options) == 0 {
@@ -559,13 +444,14 @@ func (c *WSClient) writePump() {
 	}
 }
 
-// Broadcast hands a message to every connected client without going through
-// Redis. Used when Redis is not configured or a publish fails.
-func (s *WSServer) Broadcast(message []byte) {
+// Broadcast hands one encoded batch, with the seq and epoch the publisher
+// stamped on it, to the hub. It never blocks: if the hub's queue is full the
+// batch is dropped and clients detect the seq gap and resync.
+func (s *WSServer) Broadcast(seq uint64, epoch int64, data []byte) {
 	select {
-	case s.broadcast <- message:
+	case s.broadcast <- batchMsg{seq: seq, epoch: epoch, data: data}:
 	case <-s.ctx.Done():
 	default:
-		log.Println("[WSServer] Broadcast channel full, dropping local message")
+		log.Println("[WSServer] Broadcast channel full, dropping batch")
 	}
 }

@@ -281,7 +281,7 @@ export interface Analysis {
 export const PAYOFF_SCAN = { lo: 0.02, hi: 4, steps: 1200 } as const;
 
 /**
- * Scans the expiry payoff on a wide grid to find extremes, breakevens and POP. Linear legs (the underlying) are included.
+ * Finds the expiry payoff extremes, breakevens and POP from the strike set and a wide log grid. Linear legs (the underlying) are included.
  * `below` is P(S_T < S) at the horizon. Without it, POP reads a lognormal at the IV of the shortest-dated leg nearest
  * the money, which is what the Builder shows.
  */
@@ -296,30 +296,36 @@ export function analyze(
   const horizon = Math.min(...legs.map((l) => expiryTime(l.o.expiration)));
   const v: Valuation = { spot, at: horizon };
 
+  // Sample points: the log grid plus every strike. When all legs expire at the horizon the P&L is piecewise linear
+  // in S with kinks only at strikes, so between two adjacent points it is a straight line and the extremes, the
+  // breakevens and the profit regions below are exact, not a property of the grid. With later-dated legs (valued
+  // with Black-76 at the horizon) the curve between points is smooth and the grid sets the resolution.
   const lo = spot * PAYOFF_SCAN.lo;
   const hi = spot * PAYOFF_SCAN.hi;
   const N = PAYOFF_SCAN.steps;
-  const xs: number[] = [];
-  const ys: number[] = [];
-  for (let i = 0; i <= N; i++) {
-    const S = lo * Math.pow(hi / lo, i / N);
-    xs.push(S);
-    ys.push(pnlAt(legs, S, v) + linearPnlAt(linear, S));
-  }
-  const atZero = pnlAt(legs, spot * 1e-6, v) + linearPnlAt(linear, spot * 1e-6);
+  const zero = spot * 1e-6;
+  const grid = new Set<number>([zero]);
+  for (let i = 0; i <= N; i++) grid.add(lo * Math.pow(hi / lo, i / N));
+  for (const l of legs) if (l.o.strike > zero) grid.add(l.o.strike);
+  const xs = [...grid].sort((a, b) => a - b);
+  const ys = xs.map((S) => pnlAt(legs, S, v) + linearPnlAt(linear, S));
+  const last = xs.length - 1;
 
-  // Beyond the grid only calls and the underlying still move P&L: their net quantity sets the slope.
-  const callSlope = legs.reduce((s, l) => s + (l.o.option_type === 'call' ? l.side * l.qty : 0), 0) + linear.reduce((s, l) => s + l.qty, 0);
-  const maxProfit = callSlope > 1e-9 ? Infinity : Math.max(atZero, ...ys);
-  const maxLoss = callSlope < -1e-9 ? -Infinity : Math.min(atZero, ...ys);
+  // Beyond the last sample only calls and the underlying still move P&L: their net quantity is the slope there.
+  const slope = legs.reduce((s, l) => s + (l.o.option_type === 'call' ? l.side * l.qty : 0), 0) + linear.reduce((s, l) => s + l.qty, 0);
+  const maxProfit = slope > 1e-9 ? Infinity : Math.max(...ys);
+  const maxLoss = slope < -1e-9 ? -Infinity : Math.min(...ys);
 
+  // Breakevens: the root on each segment (exact where P&L is linear), then on the ray past the last sample.
   const breakevens: number[] = [];
-  for (let i = 1; i < xs.length; i++) {
+  for (let i = 1; i <= last; i++) {
     if ((ys[i - 1] < 0 && ys[i] >= 0) || (ys[i - 1] >= 0 && ys[i] < 0)) {
       const t = ys[i - 1] / (ys[i - 1] - ys[i]);
       breakevens.push(xs[i - 1] + t * (xs[i] - xs[i - 1]));
     }
   }
+  const tailBreakeven = slope * ys[last] < 0 ? xs[last] - ys[last] / slope : null;
+  if (tailBreakeven !== null) breakevens.push(tailBreakeven);
 
   let cdf = below;
   if (!cdf) {
@@ -337,11 +343,17 @@ export function analyze(
   }
   let pop: number | null = null;
   if (cdf) {
-    let p = ys[0] > 0 ? cdf(xs[0]) : 0;
-    for (let i = 1; i < xs.length; i++) {
-      if ((ys[i - 1] + ys[i]) / 2 > 0) p += cdf(xs[i]) - cdf(xs[i - 1]);
+    // Insert each breakeven (P&L 0) so no cell straddles a sign change, then add the mass of the profitable cells.
+    const pts = xs.map((x, i) => ({ x, y: ys[i] }));
+    for (const b of breakevens) if (b < xs[last]) pts.push({ x: b, y: 0 });
+    pts.sort((a, b) => a.x - b.x);
+    let p = pts[0].y > 0 ? cdf(pts[0].x) : 0;
+    for (let i = 1; i < pts.length; i++) {
+      if ((pts[i - 1].y + pts[i].y) / 2 > 0) p += cdf(pts[i].x) - cdf(pts[i - 1].x);
     }
-    if (ys[N] > 0) p += 1 - cdf(xs[N]);
+    const xL = xs[last];
+    if (ys[last] > 0) p += slope >= 0 ? 1 - cdf(xL) : cdf(tailBreakeven!) - cdf(xL);
+    else if (slope > 0) p += 1 - cdf(tailBreakeven ?? xL);
     pop = Math.min(1, Math.max(0, p));
   }
 

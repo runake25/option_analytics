@@ -25,7 +25,7 @@ func nelderMead(f func([]float64) float64, x0 []float64, step float64, deadline 
 		// The deadline is enforced per evaluation, not per iteration, so a
 		// shrink step or the initial simplex cannot overrun it. Past the
 		// deadline candidates score +Inf and are never accepted.
-		if evals > 0 && !time.Now().Before(deadline) {
+		if evals > 0 && (evals >= maxEvals || !time.Now().Before(deadline)) {
 			expired = true
 			return math.Inf(1)
 		}

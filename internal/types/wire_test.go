@@ -19,7 +19,6 @@ func sampleOption() OptionState {
 		OptionType: "call", DaysToExpiry: 11.234567891234, MarkPrice: 0.0312345678, MarkPriceUSD: 3123.45678901,
 		UnderlyingPrice: 98765.4321, MarkIV: 52.123456789, BidPrice: 0.0311, AskPrice: 0.0314, BidIV: 51.9876543, AskIV: 52.4567891,
 		BidSize: 12.5, AskSize: 7.25, Delta: 0.4567891234, Gamma: 0.0000123456789, Vega: 123.456789012, Theta: -234.56789012, Rho: 12.3456789,
-		TheoreticalPrice: 0.0312111111, PriceDeviationPct: 0.0123456789, PriceDeviationAbs: 0.0000123456,
 		VolumeUSD: 1234567.891234, OpenInterest: 1234.5, Timestamp: time.Date(2025, 11, 17, 12, 34, 56, 123456789, time.UTC),
 	}
 }

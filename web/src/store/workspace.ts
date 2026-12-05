@@ -320,11 +320,18 @@ export const useWorkspace = create<WorkspaceState>()(
 
         repriceEntries: (byName, index) => {
           const now = Date.now();
-          const bare = activeLegs().map((l): Leg => {
+          const legs = activeLegs();
+          if (!byName.size && !Object.keys(index ?? {}).length) {
+            set({ toast: { id: ++toastSeq, text: 'No quotes loaded yet; entries unchanged', undo: false } });
+            return;
+          }
+          const bare = legs.map((l): Leg => {
             const px = isLinearInstrument(l.instrument) ? index?.[underlyingOf(l.instrument)] : undefined;
             return px && px > 0 ? { instrument: l.instrument, side: l.side, qty: l.qty, entryPrice: px, entryAt: now } : { instrument: l.instrument, side: l.side, qty: l.qty };
           });
-          commit(stampEntries(bare, byName, get().prefs.priceMode, now), 'Entry prices reset to current quotes');
+          // A leg with no quote to re-price against keeps the entry it already had.
+          const stamped = stampEntries(bare, byName, get().prefs.priceMode, now).map((l, i) => (l.entryPrice === undefined ? legs[i] : l));
+          commit(stamped, 'Entry prices reset to current quotes');
         },
 
         undo: () => {
@@ -416,6 +423,8 @@ export const useWorkspace = create<WorkspaceState>()(
     {
       name: STORAGE_KEY,
       version: 1,
+      // Any stored version is read by merge() through sanitizePersisted, so a rollback or a later schema keeps the user's books.
+      migrate: (persisted) => persisted as Persisted,
       storage: createJSONStorage(() => localStorage),
       partialize: (s): Persisted => ({ prefs: s.prefs, books: s.books, activeBookId: s.activeBookId, watchlist: s.watchlist }),
       merge: (persisted, current) => (persisted ? { ...current, ...sanitizePersisted(persisted) } : current),

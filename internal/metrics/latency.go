@@ -7,183 +7,149 @@ import (
 	"time"
 )
 
-// OPTIMIZATION: Pool for temporary slices (zero allocations in GetMetrics)
-var latencySlicePool = sync.Pool{
-	New: func() interface{} {
-		s := make([]time.Duration, 10000) // Max reasonable size
-		return &s
-	},
+// ring keeps the most recent samples of a duration and reports percentiles over them.
+type ring struct {
+	mu      sync.Mutex
+	samples []time.Duration
+	next    int // next write position
+	full    bool
+	total   uint64
 }
 
-// LatencyMetrics tracks application latency percentiles
-type LatencyMetrics struct {
-	P50              float64 `json:"p50_us"`             // 50th percentile in microseconds
-	P95              float64 `json:"p95_us"`             // 95th percentile
-	P99              float64 `json:"p99_us"`             // 99th percentile
-	P999             float64 `json:"p999_us"`            // 99.9th percentile
-	Mean             float64 `json:"mean_us"`            // Mean latency
-	Min              float64 `json:"min_us"`             // Minimum latency
-	Max              float64 `json:"max_us"`             // Maximum latency
-	Count            int     `json:"count"`              // Total samples
-	ThroughputPerSec float64 `json:"throughput_per_sec"` // Operations per second
+func newRing(n int) *ring { return &ring{samples: make([]time.Duration, n)} }
+
+func (r *ring) add(d time.Duration) {
+	r.mu.Lock()
+	r.samples[r.next] = d
+	if r.next = (r.next + 1) % len(r.samples); r.next == 0 {
+		r.full = true
+	}
+	r.total++
+	r.mu.Unlock()
 }
 
-// LatencyTracker tracks latency with a rolling window using ring buffer
-type LatencyTracker struct {
-	mu            sync.RWMutex
-	samples       []time.Duration
-	head          int // Next write position
-	maxSamples    int
-	filled        bool // Whether we've wrapped around
-	totalCount    uint64
-	lastResetTime time.Time
-}
-
-// NewLatencyTracker creates a new latency tracker
-func NewLatencyTracker(maxSamples int) *LatencyTracker {
-	// ✅ FIX: Validate maxSamples to prevent pool slice overflow
-	if maxSamples > 10000 {
-		panic("maxSamples must not exceed 10000 (pool size limit)")
+// sorted returns a sorted copy of the held samples and their mean.
+func (r *ring) sorted() ([]time.Duration, time.Duration) {
+	r.mu.Lock()
+	n := r.next
+	if r.full {
+		n = len(r.samples)
 	}
-	if maxSamples <= 0 {
-		panic("maxSamples must be positive")
+	out := append([]time.Duration(nil), r.samples[:n]...)
+	r.mu.Unlock()
+	if n == 0 {
+		return nil, 0
 	}
-
-	return &LatencyTracker{
-		samples:       make([]time.Duration, maxSamples), // Preallocate full size
-		head:          0,
-		maxSamples:    maxSamples,
-		filled:        false,
-		lastResetTime: time.Now(),
-	}
-}
-
-// Record records a latency sample using ring buffer (zero allocations)
-func (t *LatencyTracker) Record(duration time.Duration) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	// Write to ring buffer
-	t.samples[t.head] = duration
-	t.head = (t.head + 1) % t.maxSamples
-
-	// Mark as filled when we wrap around
-	if t.head == 0 {
-		t.filled = true
-	}
-
-	t.totalCount++
-}
-
-// GetMetrics calculates and returns latency metrics
-func (t *LatencyTracker) GetMetrics() LatencyMetrics {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-
-	// Determine actual sample count
-	sampleCount := t.head
-	if t.filled {
-		sampleCount = t.maxSamples
-	}
-
-	if sampleCount == 0 {
-		return LatencyMetrics{}
-	}
-
-	// OPTIMIZATION: Get slice from pool (zero allocation)
-	// ✅ FIX: Fallback to allocation if sampleCount exceeds pool size
-	var sorted []time.Duration
-	var sortedPtr *[]time.Duration
-	if sampleCount <= 10000 {
-		sortedPtr = latencySlicePool.Get().(*[]time.Duration)
-		sorted = (*sortedPtr)[:sampleCount]
-		defer latencySlicePool.Put(sortedPtr)
-	} else {
-		// Fallback for edge cases (shouldn't happen with validation)
-		sorted = make([]time.Duration, sampleCount)
-	}
-
-	// OPTIMIZATION: Copy samples AND calculate sum in one pass
 	var sum time.Duration
-	for i := 0; i < sampleCount; i++ {
-		sorted[i] = t.samples[i]
-		sum += t.samples[i]
+	for _, d := range out {
+		sum += d
 	}
-	mean := sum / time.Duration(sampleCount)
-
-	// Sort for percentile calculations
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i] < sorted[j]
-	})
-
-	// Calculate percentiles
-	p50 := percentile(sorted, 0.50)
-	p95 := percentile(sorted, 0.95)
-	p99 := percentile(sorted, 0.99)
-	p999 := percentile(sorted, 0.999)
-
-	// Calculate throughput
-	timeSinceReset := time.Since(t.lastResetTime).Seconds()
-	throughput := 0.0
-	if timeSinceReset > 0 {
-		throughput = float64(t.totalCount) / timeSinceReset
-	}
-
-	return LatencyMetrics{
-		P50:              float64(p50.Microseconds()),
-		P95:              float64(p95.Microseconds()),
-		P99:              float64(p99.Microseconds()),
-		P999:             float64(p999.Microseconds()),
-		Mean:             float64(mean.Microseconds()),
-		Min:              float64(sorted[0].Microseconds()),
-		Max:              float64(sorted[len(sorted)-1].Microseconds()),
-		Count:            len(sorted),
-		ThroughputPerSec: throughput,
-	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out, sum / time.Duration(n)
 }
 
-// Reset clears all samples and resets counters
-func (t *LatencyTracker) Reset() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	t.head = 0
-	t.filled = false
-	t.totalCount = 0
-	t.lastResetTime = time.Now()
-}
-
-// percentile calculates the percentile value from sorted samples using linear interpolation
+// percentile reads p (0..1) from sorted samples with linear interpolation.
 func percentile(sorted []time.Duration, p float64) time.Duration {
 	if len(sorted) == 0 {
 		return 0
 	}
+	idx := float64(len(sorted)-1) * math.Min(math.Max(p, 0), 1)
+	lo, hi := int(math.Floor(idx)), int(math.Ceil(idx))
+	return sorted[lo] + time.Duration(float64(sorted[hi]-sorted[lo])*(idx-float64(lo)))
+}
 
-	// Clamp p to [0, 1]
-	if p < 0 {
-		p = 0
+func us(d time.Duration) float64 { return float64(d.Microseconds()) }
+
+// LatencyMetrics holds latency percentiles in microseconds.
+type LatencyMetrics struct {
+	P50              float64 `json:"p50_us"`
+	P95              float64 `json:"p95_us"`
+	P99              float64 `json:"p99_us"`
+	P999             float64 `json:"p999_us"`
+	Mean             float64 `json:"mean_us"`
+	Min              float64 `json:"min_us"`
+	Max              float64 `json:"max_us"`
+	Count            int     `json:"count"`
+	ThroughputPerSec float64 `json:"throughput_per_sec"` // samples recorded per second since start
+}
+
+// LatencyTracker tracks how long stream messages take to handle.
+type LatencyTracker struct {
+	*ring
+	start time.Time
+}
+
+func NewLatencyTracker(maxSamples int) *LatencyTracker {
+	return &LatencyTracker{ring: newRing(maxSamples), start: time.Now()}
+}
+
+func (t *LatencyTracker) Record(d time.Duration) { t.add(d) }
+
+func (t *LatencyTracker) GetMetrics() LatencyMetrics {
+	s, mean := t.sorted()
+	if len(s) == 0 {
+		return LatencyMetrics{}
 	}
-	if p > 1 {
-		p = 1
+	t.mu.Lock()
+	total := t.total
+	t.mu.Unlock()
+	return LatencyMetrics{
+		P50: us(percentile(s, 0.50)), P95: us(percentile(s, 0.95)), P99: us(percentile(s, 0.99)), P999: us(percentile(s, 0.999)),
+		Mean: us(mean), Min: us(s[0]), Max: us(s[len(s)-1]), Count: len(s),
+		ThroughputPerSec: float64(total) / time.Since(t.start).Seconds(),
 	}
+}
 
-	// Calculate float index: for n elements, indices are 0 to n-1
-	floatIndex := float64(len(sorted)-1) * p
+// DataFreshnessMetrics holds exchange-to-store latency percentiles in microseconds.
+type DataFreshnessMetrics struct {
+	P50Us        float64 `json:"p50_us"`
+	P95Us        float64 `json:"p95_us"`
+	P99Us        float64 `json:"p99_us"`
+	MeanUs       float64 `json:"mean_us"`
+	Count        int     `json:"count"`
+	LastUpdateMs int64   `json:"last_update_ms"` // when the last sample was recorded
+}
 
-	// Get low and high indices
-	low := int(math.Floor(floatIndex))
-	high := int(math.Ceil(floatIndex))
+// FreshnessTracker tracks the gap between Deribit's timestamp and our receipt.
+type FreshnessTracker struct {
+	*ring
+	lastUpdate time.Time
+}
 
-	// If low == high, return that element
-	if low == high {
-		return sorted[low]
+func NewFreshnessTracker(maxSamples int) *FreshnessTracker {
+	return &FreshnessTracker{ring: newRing(max(100, min(maxSamples, 10000)))}
+}
+
+// maxRecordedLatency caps one sample, so a bogus timestamp (0, or a unit
+// mix-up) cannot dominate the mean.
+const maxRecordedLatency = time.Hour
+
+// Record takes Deribit's millisecond timestamp. A timestamp ahead of our clock
+// is skew and is skipped. A feed that is far behind is exactly what this gauge
+// must show, so late samples are kept (capped).
+func (t *FreshnessTracker) Record(exchangeMs int64) {
+	now := time.Now()
+	d := now.Sub(time.UnixMilli(exchangeMs))
+	if d < 0 {
+		return
 	}
+	d = min(d, maxRecordedLatency)
+	t.mu.Lock()
+	t.lastUpdate = now
+	t.mu.Unlock()
+	t.add(d)
+}
 
-	// Linear interpolation between sorted[low] and sorted[high]
-	fraction := floatIndex - float64(low)
-	lowVal := float64(sorted[low])
-	highVal := float64(sorted[high])
-	interpolated := lowVal + fraction*(highVal-lowVal)
-
-	return time.Duration(interpolated)
+func (t *FreshnessTracker) GetMetrics() DataFreshnessMetrics {
+	s, mean := t.sorted()
+	t.mu.Lock()
+	var last int64 // stays 0 until a sample arrives, so an idle tracker does not look fresh
+	if !t.lastUpdate.IsZero() {
+		last = t.lastUpdate.UnixMilli()
+	}
+	t.mu.Unlock()
+	if len(s) == 0 {
+		return DataFreshnessMetrics{LastUpdateMs: last}
+	}
+	return DataFreshnessMetrics{P50Us: us(percentile(s, 0.50)), P95Us: us(percentile(s, 0.95)), P99Us: us(percentile(s, 0.99)), MeanUs: us(mean), Count: len(s), LastUpdateMs: last}
 }
