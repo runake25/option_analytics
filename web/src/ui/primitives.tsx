@@ -19,6 +19,13 @@ const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
   danger: 'bg-transparent border-neg/40 text-neg hover:bg-neg/10',
 };
 
+/**
+ * On a touch screen, grows the tap area of a small control to at least 40px square with an invisible ::before centred on
+ * it, so the control keeps its desktop size and the rows around it do not move. (Rem is 13px here: sizes are in px.)
+ */
+export const HIT_40 =
+  "coarse:relative coarse:before:absolute coarse:before:top-1/2 coarse:before:left-1/2 coarse:before:h-[max(100%,40px)] coarse:before:w-[max(100%,40px)] coarse:before:-translate-x-1/2 coarse:before:-translate-y-1/2 coarse:before:content-['']";
+
 export function Button({
   variant = 'default',
   size = 'md',
@@ -30,7 +37,7 @@ export function Button({
       type="button"
       className={cx(
         'inline-flex items-center justify-center gap-1.5 rounded-[5px] border font-medium whitespace-nowrap transition-colors disabled:opacity-40',
-        size === 'sm' ? 'h-6 px-2 text-[12px] coarse:min-h-[24px] coarse:min-w-[24px]' : 'h-7 px-2.5 text-[13px] coarse:min-h-[44px] coarse:min-w-[44px]',
+        size === 'sm' ? cx('h-6 px-2 text-[12px] coarse:min-h-[24px] coarse:min-w-[24px]', HIT_40) : 'h-7 px-2.5 text-[13px] coarse:min-h-[44px] coarse:min-w-[44px]',
         BUTTON_VARIANTS[variant],
         className,
       )}
@@ -68,6 +75,7 @@ export function Segmented<T extends string>({
           onClick={() => onChange(o.value)}
           className={cx(
             'relative rounded-[3px] px-2 font-medium transition-colors duration-200',
+            HIT_40,
             size === 'sm' ? 'h-5 text-[12px] coarse:min-h-[24px]' : 'h-6 text-[13px] coarse:min-h-[40px]',
             o.value === value ? 'text-fg' : 'text-muted hover:text-fg',
           )}
@@ -132,7 +140,7 @@ export function Chip({
             remove(e.currentTarget);
           }
         }}
-        className={cx('inline-flex h-full items-center gap-1.5 px-2 text-[12px]', on && 'pr-1', className)}
+        className={cx('inline-flex h-full items-center gap-1.5 px-2 text-[12px]', HIT_40, on && 'pr-1', className)}
       >
         {children}
       </button>
@@ -147,7 +155,7 @@ export function Chip({
             e.preventDefault();
             onRemove();
           }}
-          className="flex h-full items-center pr-1.5 pl-0.5 text-[13px] leading-none text-muted hover:text-fg coarse:min-w-[24px] coarse:justify-center coarse:px-1"
+          className={cx('flex h-full items-center pr-1.5 pl-0.5 text-[13px] leading-none text-muted hover:text-fg coarse:min-w-[24px] coarse:justify-center coarse:px-1', HIT_40)}
         >
           ×
         </button>
@@ -260,36 +268,65 @@ export function Pill({ tone = 'muted', children, className, title }: { tone?: 'c
 }
 
 /**
- * Accessible explanation popover: hover, focus or tap the "i". Use instead of title= for anything a user
- * needs. Rendered at the document root on an opaque surface, so no panel, sticky header or table can clip it or
- * draw over it.
+ * Accessible explanation popover. Mouse hover, keyboard focus or a tap on the trigger opens it. A tap (or Enter) pins
+ * it open until a tap elsewhere, Escape or a scroll; hover and focus close it again when they leave. Use instead of
+ * title= for anything a user needs. Rendered at the document root on an opaque surface, so no panel, sticky header or
+ * table can clip it or draw over it, and kept inside the viewport (a 390px phone included).
  * With `children`, the children are the trigger (a dotted-underlined term) instead of the "i" glyph; see ui/data.tsx.
+ * On a touch screen the trigger's tap area grows to 40px (HIT_40) without moving anything around it.
  */
 export function InfoTip({ text, label = 'More info', className, children }: { text: ReactNode; label?: string; className?: string; children?: ReactNode }) {
-  const [at, setAt] = useState<{ left: number; top: number; below: boolean } | null>(null);
+  /** Where the trigger is, and how it was opened: `pinned` stays until dismissed, otherwise it follows hover and focus. */
+  const [at, setAt] = useState<{ rect: DOMRect; pinned: boolean } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const tip = useRef<HTMLSpanElement>(null);
   const id = useId();
   const open = at !== null;
-  const show = () => {
-    const r = button.current?.getBoundingClientRect();
-    if (!r) return;
-    const half = Math.min(150, window.innerWidth * 0.4);
-    const below = r.top < 120;
-    setAt({ left: Math.min(Math.max(r.left + r.width / 2, half + 8), window.innerWidth - half - 8), top: below ? r.bottom + 6 : r.top - 6, below });
+  const pinned = at?.pinned ?? false;
+  const show = (pin: boolean) => {
+    const rect = button.current?.getBoundingClientRect();
+    if (rect) setAt((cur) => ({ rect, pinned: pin || (cur?.pinned ?? false) }));
   };
   const hide = () => setAt(null);
+  // Position from the measured size: centred on the trigger, inside the viewport, above it unless there is no room.
+  useLayoutEffect(() => {
+    const el = tip.current;
+    if (!el || !at) return;
+    const { rect } = at;
+    const vw = document.documentElement.clientWidth;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    const edge = 8;
+    el.style.left = `${Math.max(edge, Math.min(rect.left + rect.width / 2 - w / 2, vw - w - edge))}px`;
+    const above = rect.top - 6 - h;
+    el.style.top = `${above >= edge || rect.bottom + 6 + h > window.innerHeight - edge ? Math.max(edge, above) : rect.bottom + 6}px`;
+  }, [at, text]);
   useEffect(() => {
     if (!open) return;
     const away = () => setAt(null);
+    const down = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (!button.current?.contains(t) && !tip.current?.contains(t)) setAt(null);
+    };
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setAt(null);
     window.addEventListener('scroll', away, true);
     window.addEventListener('resize', away);
+    document.addEventListener('pointerdown', down);
+    document.addEventListener('keydown', key);
     return () => {
       window.removeEventListener('scroll', away, true);
       window.removeEventListener('resize', away);
+      document.removeEventListener('pointerdown', down);
+      document.removeEventListener('keydown', key);
     };
   }, [open]);
   return (
-    <span className={cx('relative inline-flex', children ? 'min-w-0 align-baseline' : 'ml-1 align-middle', className)} onMouseEnter={show} onMouseLeave={hide}>
+    <span
+      className={cx('relative inline-flex', children ? 'min-w-0 align-baseline' : 'ml-1 align-middle', className)}
+      // Touch also sends compatibility mouse events: only a real mouse hovers, a tap goes through onClick.
+      onPointerEnter={(e) => e.pointerType === 'mouse' && show(false)}
+      onPointerLeave={(e) => e.pointerType === 'mouse' && !pinned && hide()}
+    >
       <button
         ref={button}
         type="button"
@@ -298,29 +335,31 @@ export function InfoTip({ text, label = 'More info', className, children }: { te
         aria-expanded={open}
         onClick={(e) => {
           e.stopPropagation();
-          if (open) hide();
-          else show();
+          if (pinned) hide();
+          else show(true);
         }}
-        onFocus={show}
-        onBlur={hide}
-        onKeyDown={(e) => e.key === 'Escape' && hide()}
-        className={
+        onFocus={(e) => e.currentTarget.matches(':focus-visible') && show(false)}
+        onBlur={() => !pinned && hide()}
+        onKeyDown={(e) => e.key === 'Tab' && hide()}
+        className={cx(
+          HIT_40,
           children
-            ? 'min-w-0 cursor-help truncate text-left underline decoration-line-strong decoration-dotted underline-offset-[3px] hover:text-fg hover:decoration-current'
-            : 'grid size-[14px] place-items-center rounded-full border border-line-strong text-[9px] font-semibold text-muted italic hover:text-fg'
-        }
+            ? 'min-w-0 cursor-help text-left underline decoration-line-strong decoration-dotted underline-offset-[3px] hover:text-fg hover:decoration-current'
+            : 'grid size-[14px] place-items-center text-[9px] font-semibold text-muted italic hover:text-fg',
+        )}
       >
-        {children ?? 'i'}
+        {/* The truncation lives on an inner box: overflow on the button itself would clip its tap area. */}
+        {children ? <span className="block truncate">{children}</span> : <span className="grid size-[14px] place-items-center rounded-full border border-line-strong">i</span>}
       </button>
       {/* Always in the DOM (hidden when closed) so aria-describedby resolves; moved to <body> to sit above everything. */}
       {createPortal(
         <span
+          ref={tip}
           id={id}
           role="tooltip"
-          style={at ? { left: at.left, top: at.top } : undefined}
           className={cx(
-            'pointer-events-none fixed z-[60] w-max max-w-[min(300px,80vw)] -translate-x-1/2 rounded-md border border-line-strong bg-pop px-2.5 py-2 text-left text-[12px] leading-snug font-normal text-fg not-italic shadow-pop',
-            at && !at.below && '-translate-y-full',
+            'fixed z-[60] w-max max-w-[min(300px,calc(100vw-16px))] rounded-md border border-line-strong bg-pop px-2.5 py-2 text-left text-[12px] leading-snug font-normal text-fg not-italic shadow-pop',
+            pinned ? 'pointer-events-auto' : 'pointer-events-none',
             !open && 'invisible',
           )}
         >

@@ -7,6 +7,7 @@ import { useUi } from '../store/ui';
 import { useActiveBook, useWorkspace } from '../store/workspace';
 import { BrandMark, IconMoon, IconSearch, IconSun } from '../ui/icons';
 import { modShortcut } from '../ui/platform';
+import { HIT_40 } from '../ui/primitives';
 import { cx, signTone } from '../ui/util';
 
 const usd = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
@@ -30,7 +31,7 @@ function UnderlyingSwitch() {
             aria-pressed={on}
             title={`Switch to ${u} (key ${i + 1}). ${u} index price on Deribit.`}
             onClick={() => setPref('underlying', u)}
-            className={cx('flex h-8 items-center gap-2 rounded-md border px-2.5', on ? 'border-line-strong bg-raised text-fg' : 'border-transparent text-muted hover:text-fg')}
+            className={cx('flex h-8 items-center gap-2 rounded-md border px-2.5', HIT_40, on ? 'border-line-strong bg-raised text-fg' : 'border-transparent text-muted hover:text-fg')}
           >
             <span className="text-[13px] font-semibold">{u}</span>
             <span className={cx('num text-[14px]', on && 'font-medium')}>{indexPrices[u] > 0 ? usd.format(indexPrices[u]) : '—'}</span>
@@ -86,10 +87,10 @@ export function TopBar() {
   const setPalette = useUi((s) => s.setPalette);
   const theme = useWorkspace((s) => s.prefs.theme);
   const setPref = useWorkspace((s) => s.setPref);
-  const icon = 'grid size-8 place-items-center rounded-md text-muted hover:bg-raised hover:text-fg';
+  const icon = cx('grid size-8 place-items-center rounded-md text-muted hover:bg-raised hover:text-fg', HIT_40);
   return (
     <header className="flex h-12 shrink-0 items-center gap-4 border-b border-line bg-panel px-3">
-      <Link to="/" className="flex items-center gap-2" aria-label="Options Desk home">
+      <Link to="/" className={cx('flex items-center gap-2', HIT_40)} aria-label="Options Desk home">
         <BrandMark />
         <span className="text-[14px] font-semibold tracking-tight max-lg:hidden">Options Desk</span>
       </Link>
