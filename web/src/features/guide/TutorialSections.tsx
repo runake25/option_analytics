@@ -268,39 +268,34 @@ export function SystemSection() {
   return (
     <Section id="system" lead="Health of the pipeline from Deribit to your browser, refreshed every 5 seconds." page={{ to: '/system', label: 'System' }} methods={['data', 'bates']}>
       <p>
-        The top of the page answers one question: is live data reaching you? It shows an overall state, one sentence saying why, and the twelve checks behind it, the failing
+        The top of the page answers one question: is live data reaching you? It shows an overall state, one sentence saying why, and the eleven checks behind it, the failing
         ones first. Each check shows its own state, its current reading and the threshold it is judged against; hover a check’s name for what it measures and why the
         threshold sits there.
       </p>
       <Terms
         items={[
           ['Healthy', 'Working as designed.'],
-          ['Watch', 'Working, but a figure is outside its normal range, for example data 2 to 5 seconds old or a few recent Redis fallbacks. Worth a look if it persists.'],
-          ['Degraded', 'Data still reaches you, but late, partly or through a fallback path: data 5 to 30 seconds old, this tab polling over HTTP instead of streaming, or Redis failing on 10% or more of batches.'],
+          ['Watch', 'Working, but a figure is outside its normal range, for example data 2 to 5 seconds old or exchange-to-store latency above 1 second. Worth a look if it persists.'],
+          ['Degraded', 'Data still reaches you, but late, partly or through a fallback path: data 5 to 30 seconds old, this tab polling over HTTP instead of streaming, or history writes failing.'],
           ['Down', 'Live data is not reaching you or cannot be confirmed: the Deribit stream disconnected, data 30 seconds old or more (the server’s own readiness limit), no contracts priced, the publisher stalled, this tab offline, or the metrics endpoint not answering for 30 seconds.'],
           ['Unknown', 'No reading yet, for instance while the first metrics reading loads.'],
         ]}
       />
       <p>
         <span className="font-medium">How the overall state is set.</span> It is the worst state among the six critical checks (metrics endpoint, Deribit stream, data age,
-        this tab, contracts priced, publisher), never an average: one critical check at Down makes the whole system Down even if everything else is healthy. The six
-        supporting checks (Redis, history writes, stream handling and exchange-to-store latency, Go runtime, Bates fits) can raise it to Watch or Degraded but never to Down.
+        this tab, contracts priced, publisher), never an average: one critical check at Down makes the whole system Down even if everything else is healthy. The five
+        supporting checks (history writes, stream handling and exchange-to-store latency, Go runtime, Bates fits) can raise it to Watch or Degraded but never to Down.
         There is no score. The colours further down come from the same checks, so the page never disagrees with itself.
       </p>
       <p>
         Below the summary are the numbers an engineer running the pipeline looks at. <span className="font-medium">Latency</span> is a percentile table per stage (exchange to
         store, stream handling, and publish to this tab, measured in your browser from the server’s publish time), with a trend of the 95th. <span className="font-medium">Throughput</span>{' '}
         covers messages in, updates handled, batches out and bytes published. <span className="font-medium">Reliability</span> counts sequence gaps and resyncs, stream
-        reconnects, Deribit stream connections, Redis fallbacks and history write errors since start, with the change while the page has been open. <span className="font-medium">Runtime and jobs</span> shows garbage collection, heap,
+        reconnects, Deribit stream connections and history write errors since start, with the change while the page has been open. <span className="font-medium">Runtime and jobs</span> shows garbage collection, heap,
         goroutines and the Bates calibration’s wall time against its 3 second budget. Trends cover what the page has seen. The status bar at the bottom of every page shows the
         short version: connection, mark and bid/ask age. The latest Bates fit and its parameters live on the Volatility page.
       </p>
-      <p>
-        <span className="font-medium">Redis</span> relays each update batch from the Go service to the WebSocket servers and keeps the latest quotes for a warm restart. When
-        a write times out the batch goes straight to the browsers on that server, so you still get it. The server counts these fallbacks since it started, so only fallbacks
-        while the page has been watching count against the Redis check; older ones are explained in place.
-      </p>
-    </Section>
+</Section>
   );
 }
 

@@ -114,13 +114,13 @@ func (w *PersistenceWorker) persistSnapshot() error {
 	}
 
 	// 2. Build batch of TickData with CURRENT snapshot time
-	// Use current time instead of stale Redis timestamps to avoid duplicate key errors
+	// Use the current time so repeated snapshots never collide on the same key
 	snapshotTime := time.Now().Truncate(time.Second)
 	ticks := make([]TickData, 0, len(options))
 
 	for _, opt := range options {
 		tick := TickData{
-			Time:            snapshotTime, // Use current snapshot time, not stale Redis timestamp
+			Time:            snapshotTime, // Use current snapshot time
 			InstrumentName:  opt.InstrumentName,
 			MarkPrice:       opt.MarkPrice,
 			UnderlyingPrice: opt.UnderlyingPrice,

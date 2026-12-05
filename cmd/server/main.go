@@ -16,11 +16,9 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
-	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
 	"crypto-options-analytics/internal/api"
-	"crypto-options-analytics/internal/cache"
 	"crypto-options-analytics/internal/compute"
 	"crypto-options-analytics/internal/database"
 	"crypto-options-analytics/internal/feed"
@@ -62,7 +60,7 @@ func main() {
 		zap.Duration("publish_interval", publishInterval),
 		zap.Duration("persist_interval", persistInterval))
 
-	// --- Optional dependencies -------------------------------------------------
+	// --- Optional dependency ---------------------------------------------------
 	timescaleDB, err := database.NewTimescaleDB()
 	if err != nil {
 		logger.Log.Warn("TimescaleDB unavailable, history disabled", zap.Error(err))
@@ -71,31 +69,8 @@ func main() {
 		defer timescaleDB.Close()
 	}
 
-	redisClient, err := cache.NewCircuitBreakerRedisClient()
-	var rdb *redis.Client
-	var redisRaw *cache.RedisClient
-	var historyCache api.RedisGetter
-	if err != nil {
-		logger.Log.Warn("Redis unavailable, broadcasting in-process only", zap.Error(err))
-		redisClient = nil
-	} else {
-		defer redisClient.Close()
-		redisRaw = redisClient.RedisClient
-		rdb = redisRaw.GetClient()
-		historyCache = redisClient
-	}
-
-	// --- Live pipeline: Deribit -> store -> publisher -> Redis Pub/Sub -> /ws ---
+	// --- Live pipeline: Deribit -> store -> publisher -> /ws hub ---
 	store := state.New()
-	if rdb != nil {
-		loadCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		if opts, err := live.LoadLatest(loadCtx, rdb); err != nil {
-			logger.Log.Warn("Could not warm-start from Redis", zap.Error(err))
-		} else if n := store.Seed(opts); n > 0 {
-			logger.Log.Info("Warm-started from Redis", zap.Int("options", n))
-		}
-		cancel()
-	}
 
 	latencyTracker := metrics.NewLatencyTracker(10000)
 	freshnessTracker := metrics.NewFreshnessTracker(5000)
@@ -112,12 +87,12 @@ func main() {
 	}
 	go deribitFeed.Run(ctx)
 
-	wsServer := websocket.NewWSServer(redisRaw)
+	wsServer := websocket.NewWSServer()
 	wsServer.SetOptionCache(store)
 	wsServer.Start()
 	defer wsServer.Stop()
 
-	publisher := live.NewPublisher(store, rdb, wsServer.Broadcast, publishInterval)
+	publisher := live.NewPublisher(store, wsServer.Broadcast, publishInterval)
 	go publisher.Run(ctx)
 
 	var persistenceWorker *database.PersistenceWorker
@@ -155,34 +130,40 @@ func main() {
 	router.HandleFunc("/api/metrics", api.GetMetricsHandler(metrics.NewRuntimeMonitor(), latencyTracker, pipeline, pwMetrics, deribitFeed, serverStartTime)).Methods("GET")
 
 	if timescaleDB != nil {
-		router.HandleFunc("/api/history/{instrument_name}", api.GetHistoricalDataHandler(timescaleDB.Pool, historyCache)).Methods("GET")
+		router.HandleFunc("/api/history/{instrument_name}", api.GetHistoricalDataHandler(timescaleDB.Pool)).Methods("GET")
 		router.HandleFunc("/api/db/stats", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, timescaleDB.GetPoolStats())
 		}).Methods("GET")
 	}
 
-	// Liveness: the process is up and its dependencies answer.
+	// Liveness: the process is up and can serve. It never depends on an
+	// optional component, so a database outage cannot get the backend restarted.
 	router.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
-		checks, ok := dependencyChecks(r.Context(), redisClient, timescaleDB)
-		status := http.StatusOK
-		if !ok {
-			status = http.StatusServiceUnavailable
-		}
-		writeJSON(w, status, map[string]any{"status": map[bool]string{true: "ok", false: "unhealthy"}[ok], "checks": checks})
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	}).Methods("GET", "HEAD")
 
-	// Readiness: additionally require fresh market data.
+	// Readiness: fresh Deribit data is flowing. TimescaleDB is reported but
+	// optional (history disappears without it, live data does not).
 	router.HandleFunc("/health/ready", func(w http.ResponseWriter, r *http.Request) {
-		checks, ok := dependencyChecks(r.Context(), redisClient, timescaleDB)
 		feedStatus := deribitFeed.Status()
 		age, _ := feedStatus["data_age_seconds"].(float64)
 		fresh := deribitFeed.Connected() && age >= 0 && age < 30
-		checks["deribit"] = map[bool]string{true: "healthy", false: "stale or disconnected"}[fresh]
+		pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		checks := map[string]string{"deribit": map[bool]string{true: "healthy", false: "stale or disconnected"}[fresh]}
+		switch {
+		case timescaleDB == nil:
+			checks["timescaledb"] = "not configured"
+		case timescaleDB.Pool.Ping(pingCtx) != nil:
+			checks["timescaledb"] = "down"
+		default:
+			checks["timescaledb"] = "ok"
+		}
 		status := http.StatusOK
-		if !ok || !fresh {
+		if !fresh {
 			status = http.StatusServiceUnavailable
 		}
-		writeJSON(w, status, map[string]any{"ready": ok && fresh, "checks": checks, "feed": feedStatus})
+		writeJSON(w, status, map[string]any{"ready": fresh, "checks": checks, "feed": feedStatus})
 	}).Methods("GET", "HEAD")
 
 	router.HandleFunc("/api/debug/info", func(w http.ResponseWriter, r *http.Request) {
@@ -208,7 +189,7 @@ func main() {
 		router.PathPrefix("/debug/pprof/").HandlerFunc(pprof.Index)
 	}
 
-	httpServer := &http.Server{Addr: ":8080", Handler: router, ReadHeaderTimeout: 10 * time.Second}
+	httpServer := &http.Server{Addr: envOr("HTTP_ADDR", ":8080"), Handler: router, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		logger.Log.Info("HTTP server listening", zap.String("addr", httpServer.Addr))
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -221,27 +202,6 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = httpServer.Shutdown(shutdownCtx)
-}
-
-func dependencyChecks(ctx context.Context, rc *cache.CircuitBreakerRedisClient, db *database.TimescaleDB) (map[string]string, bool) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	checks, ok := map[string]string{}, true
-	if rc != nil {
-		if err := rc.Ping(ctx); err != nil {
-			checks["redis"], ok = "unhealthy", false
-		} else {
-			checks["redis"] = "ok"
-		}
-	}
-	if db != nil {
-		if err := db.Pool.Ping(ctx); err != nil {
-			checks["timescaledb"], ok = "unhealthy", false
-		} else {
-			checks["timescaledb"] = "ok"
-		}
-	}
-	return checks, ok
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

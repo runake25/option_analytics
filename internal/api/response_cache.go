@@ -13,7 +13,6 @@ import (
 )
 
 // ResponseCache provides simple in-memory caching for API responses
-// OPTIMIZATION: Cache entire JSON responses to eliminate Redis calls
 type ResponseCache struct {
 	mu      sync.RWMutex
 	entries map[string]*cacheEntry

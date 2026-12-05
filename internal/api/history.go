@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/bytedance/sonic"
 	"github.com/gorilla/mux"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -37,23 +36,12 @@ type HistoricalDataPoint struct {
 	OpenInterestZ     float64   `json:"open_interest_z,omitempty"`
 }
 
-// RedisGetter interface for cache operations (works with both RedisClient and CircuitBreakerRedisClient)
-type RedisGetter interface {
-	Get(ctx context.Context, key string) ([]byte, error)
-	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
-}
-
 type historySource struct {
 	relation string
 	timeCol  string
 	bucket   string        // SQL interval passed to time_bucket
 	step     time.Duration // the same bucket as a Duration, used for cache alignment and TTL
 }
-
-const (
-	historyMinCacheTTL = 10 * time.Second
-	historyMaxCacheTTL = 5 * time.Minute
-)
 
 // alignHistoryWindow floors start and end to the source's bucket size (on unix
 // seconds, so it is independent of the time zone the client used). Requests that
@@ -75,25 +63,6 @@ func floorToStep(t time.Time, step time.Duration) time.Time {
 	return time.Unix(u-r, 0).UTC()
 }
 
-// historyCacheKey identifies a response by instrument, timeframe and the
-// bucket-aligned window (not the calendar day), so a cached body always
-// describes the window that was asked for, to within one bucket.
-func historyCacheKey(instrument, timeframe string, alignedStart, alignedEnd time.Time) string {
-	return fmt.Sprintf("hist:%s:%s:%d:%d", instrument, timeframe, alignedStart.Unix(), alignedEnd.Unix())
-}
-
-// historyCacheTTL keeps a cached response for about one bucket, so short
-// timeframes stay near-live while long ones are cached cheaply.
-func historyCacheTTL(step time.Duration) time.Duration {
-	switch {
-	case step < historyMinCacheTTL:
-		return historyMinCacheTTL
-	case step > historyMaxCacheTTL:
-		return historyMaxCacheTTL
-	}
-	return step
-}
-
 // historySources maps each whitelisted timeframe to a relation whose retention covers it.
 // option_ticks keeps 4h, option_1min 4h, option_15min 3d, option_1hour 10d.
 var historySources = map[string]historySource{
@@ -105,8 +74,7 @@ var historySources = map[string]historySource{
 }
 
 // GetHistoricalDataHandler returns historical data for a specific instrument
-// OPTIMIZATION: Added Redis caching for 10x faster repeated queries
-func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.HandlerFunc {
+func GetHistoricalDataHandler(db *pgxpool.Pool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		vars := mux.Vars(r)
 		instrumentName := vars["instrument_name"]
@@ -148,29 +116,11 @@ func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.Ha
 			return
 		}
 
-		// Align the window to the timeframe's bucket. The cache key, the query's
-		// start and the reported start_time/end_time all use this aligned window, so
-		// a cached body never describes a different window than the one requested.
+		// Align the window to the timeframe's bucket. The query's start and the
+		// reported start_time/end_time all use this aligned window.
 		// The query's end stays exact so the in-progress bucket is still returned.
 		alignedStart, alignedEnd := alignHistoryWindow(src.step, start, end)
 		start = alignedStart
-
-		// OPTIMIZATION #1: Check Redis cache first
-		// Cache key format: hist:{instrument}:{timeframe}:{start_unix}:{end_unix}
-		cacheKey := historyCacheKey(instrumentName, timeframe, alignedStart, alignedEnd)
-
-		// Try cache hit
-		if redisClient != nil {
-			ctx := r.Context()
-			if cached, err := redisClient.Get(ctx, cacheKey); err == nil && cached != nil {
-				// Cache HIT - return immediately
-				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set("X-Cache", "HIT")
-				w.Header().Set("X-Cache-Key", cacheKey)
-				w.Write(cached)
-				return
-			}
-		}
 
 		// Query database with shorter timeout for better failure detection
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
@@ -483,22 +433,6 @@ func GetHistoricalDataHandler(db *pgxpool.Pool, redisClient RedisGetter) http.Ha
 			"count":           len(data),
 			"data":            data,
 		}
-
-		// OPTIMIZATION #1: Cache the response for about one bucket (10s..5min)
-		if redisClient != nil {
-			if jsonData, err := sonic.Marshal(response); err == nil {
-				// Use background context with timeout to ensure cache write completes
-				// even if request context is cancelled, but don't block indefinitely
-				cacheCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				defer cancel()
-				if err := redisClient.Set(cacheCtx, cacheKey, jsonData, historyCacheTTL(src.step)); err != nil {
-					log.Printf("Failed to cache response for key %s: %v", cacheKey, err)
-				}
-			}
-		}
-		// Add cache miss header
-		w.Header().Set("X-Cache", "MISS")
-		w.Header().Set("X-Cache-Key", cacheKey)
 
 		WriteJSONResponse(w, http.StatusOK, response)
 	}

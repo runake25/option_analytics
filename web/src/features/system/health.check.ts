@@ -26,7 +26,7 @@ function reading(uptime: number, patch: (m: Metrics) => void = () => {}): Metric
     pipeline: {
       clients: 3,
       feed: { connected: true, channels: 2200, shards: 4, messages: uptime * 1800, reconnects: 3, tracked: 2200, priced: 2200, data_age_seconds: 0.4 },
-      publisher: { interval_ms: 100, batches: uptime * 10, last_seq: uptime * 10, options_sent: uptime * 1800, bytes_published: uptime * 150000, redis_fallbacks: 12, redis_configured: true },
+      publisher: { interval_ms: 100, batches: uptime * 10, last_seq: uptime * 10, options_sent: uptime * 1800, bytes_published: uptime * 150000 },
     },
     uptime_seconds: uptime,
   };
@@ -61,8 +61,7 @@ const every = (r: ReturnType<typeof assessHealth>) => [...r.critical, ...r.suppo
   const r = assessHealth(input(hist()));
   ok(r.tier === 'ok', `all healthy -> ok (got ${r.tier}: ${every(r).filter((c) => c.tier !== 'ok').map((c) => c.id + '=' + c.tier).join(',')})`);
   ok(/Live data is flowing: 0\.4 s old, all 2,200 contracts priced/.test(r.sentence), `healthy sentence: ${r.sentence}`);
-  ok(r.counts.ok === 12, `12 healthy checks (got ${r.counts.ok})`);
-  ok(find(r.supporting, 'redis')?.tier === 'ok', 'historical Redis fallbacks alone stay healthy');
+  ok(r.counts.ok === 11, `11 healthy checks (got ${r.counts.ok})`);
 }
 
 // 2. one critical Down while everything else healthy -> Down (never averaged away)
@@ -104,15 +103,15 @@ const every = (r: ReturnType<typeof assessHealth>) => [...r.critical, ...r.suppo
 
 // 3. non-critical only -> Watch / Degraded, never Down
 {
-  const fb = assessHealth(input(hist(() => {}, (m, k) => (m.pipeline!.publisher.redis_fallbacks = 12 + (k >= 10 ? 2 : 0)))));
-  ok(fb.tier === 'watch' && find(fb.supporting, 'redis')?.tier === 'watch', `a few new Redis fallbacks -> watch (got ${fb.tier})`);
-  ok(/^Live data is flowing \(/.test(fb.sentence) && /Redis/.test(fb.sentence), `watch sentence: ${fb.sentence}`);
-  const fbMany = assessHealth(input(hist(() => {}, (m, k) => (m.pipeline!.publisher.redis_fallbacks = 12 + k * 6))));
-  ok(fbMany.tier === 'degraded', `Redis fallbacks on most batches -> degraded (got ${fbMany.tier})`);
+  const slowStore = assessHealth(input(hist(() => {}, (m) => (m.data_freshness.p95_us = 1_500_000))));
+  ok(slowStore.tier === 'watch' && find(slowStore.supporting, 'freshness')?.tier === 'watch', `exchange-to-store p95 of 1.5 s -> watch (got ${slowStore.tier})`);
+  ok(/^Live data is flowing \(/.test(slowStore.sentence), `watch sentence: ${slowStore.sentence}`);
+  const slower = assessHealth(input(hist(() => {}, (m) => (m.data_freshness.p95_us = 3_500_000))));
+  ok(slower.tier === 'degraded', `exchange-to-store p95 of 3.5 s -> degraded (got ${slower.tier})`);
   const writes = assessHealth(input(hist(() => {}, (m, k) => (m.persistence_worker!.errors_count = k))));
   ok(writes.tier === 'degraded', `new history write errors -> degraded (got ${writes.tier})`);
   const oldWrites = assessHealth(input(hist(() => {}, (m) => (m.persistence_worker!.errors_count = 4))));
-  ok(oldWrites.tier === 'ok' && find(oldWrites.supporting, 'writes')?.tier === 'ok', `only earlier history write errors -> healthy, like Redis (got ${oldWrites.tier})`);
+  ok(oldWrites.tier === 'ok' && find(oldWrites.supporting, 'writes')?.tier === 'ok', `only earlier history write errors -> healthy (got ${oldWrites.tier})`);
   const oneOld = assessHealth(input(hist().slice(-1).map((x) => ({ ...x, m: { ...x.m, persistence_worker: { snapshots_written: 1, errors_count: 4 } } }))));
   ok(find(oneOld.supporting, 'writes')?.tier === 'ok', `single reading, 4 errors in ~833 attempts -> healthy (got ${find(oneOld.supporting, 'writes')?.tier})`);
   const oneBad = assessHealth(input(hist().slice(-1).map((x) => ({ ...x, m: { ...x.m, persistence_worker: { snapshots_written: 1, errors_count: 40 } } }))));
@@ -127,7 +126,7 @@ const every = (r: ReturnType<typeof assessHealth>) => [...r.critical, ...r.suppo
   const stale = assessHealth(input(hist(), { fits: [{ ...FITS[0], fittedAt: NOW - 20 * 60_000 }, FITS[1]] }));
   ok(stale.tier === 'watch', `stale fit -> watch (got ${stale.tier})`);
   // A supporting check that somehow reads Down is capped at Degraded.
-  const capped = overallTier([{ id: 'redis', label: 'Redis', critical: false, tier: 'down', value: '', rule: '', about: '' }]);
+  const capped = overallTier([{ id: 'freshness', label: 'Exchange to store, 95th', critical: false, tier: 'down', value: '', rule: '', about: '' }]);
   ok(capped === 'degraded', `supporting down is capped at degraded (got ${capped})`);
 }
 

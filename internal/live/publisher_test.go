@@ -26,16 +26,16 @@ func TestBatchUsesCompactWireOptions(t *testing.T) {
 func TestFlushAssignsConsecutiveSeqAndStableEpoch(t *testing.T) {
 	store := state.New()
 	var got [][]byte
-	p := NewPublisher(store, nil, func(b []byte) { got = append(got, b) }, time.Second)
+	p := NewPublisher(store, func(_ uint64, _ int64, b []byte) { got = append(got, b) }, time.Second)
 
 	for i := 0; i < 3; i++ {
 		store.ApplyIndex("BTC", float64(100+i), 1)
-		p.flush(context.Background())
+		p.flush()
 	}
 	// An empty drain sends nothing and must not consume a seq.
-	p.flush(context.Background())
+	p.flush()
 	store.ApplyIndex("BTC", 200, 1)
-	p.flush(context.Background())
+	p.flush()
 
 	if len(got) != 4 {
 		t.Fatalf("expected 4 batches, got %d", len(got))
@@ -74,7 +74,7 @@ func TestRunFlushesPromptlyThenCoalescesWithinTheMinInterval(t *testing.T) {
 	const interval = 200 * time.Millisecond
 	store := state.New()
 	out := make(chan stamped, 16)
-	p := NewPublisher(store, nil, func(b []byte) { out <- stamped{time.Now(), b} }, interval)
+	p := NewPublisher(store, func(_ uint64, _ int64, b []byte) { out <- stamped{time.Now(), b} }, interval)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go p.Run(ctx)

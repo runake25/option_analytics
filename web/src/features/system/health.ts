@@ -73,17 +73,8 @@ export const PRICED_SHARE = { ok: 0.98, watch: 0.8 };
 export const PUBLISHER_WINDOW_S = 10;
 
 /**
- * Redis fallbacks: batches whose Redis write failed or timed out (2 s) and went straight to this server's browsers.
- * The counter is cumulative since the service started, so only the change over the readings this page has watched
- * (up to 10 minutes) counts as current. Any new fallback is Watch; 10% or more of the batches in that window is
- * Degraded (other servers' browsers and the warm-restart copy fall behind). With a single reading, a lifetime share of
- * 1% or more is Watch.
- */
-export const REDIS_FALLBACK_SHARE = { degraded: 0.1, lifetimeWatch: 0.01 };
-
-/**
  * History writes: the worker snapshots the store to TimescaleDB once a minute (PERSIST_INTERVAL in cmd/server), and its
- * error counter is cumulative since start, like the Redis one, so it gets the same rule: only errors while this page
+ * error counter is cumulative since start, so only errors while this page
  * watches are current (Degraded, since each one is a missing minute of history). With a single reading, a lifetime share
  * of 1% or more of the attempts is Watch. Errors from before the page opened are reported but raise no tier.
  */
@@ -111,7 +102,7 @@ export const FIT_STALE_MS = 10 * 60_000;
 
 // ---------------------------------------------------------------- types
 
-export type CheckId = 'metrics' | 'stream' | 'age' | 'priced' | 'tab' | 'publisher' | 'redis' | 'writes' | 'handling' | 'freshness' | 'runtime' | 'fits';
+export type CheckId = 'metrics' | 'stream' | 'age' | 'priced' | 'tab' | 'publisher' | 'writes' | 'handling' | 'freshness' | 'runtime' | 'fits';
 
 export interface Check {
   id: CheckId;
@@ -202,7 +193,6 @@ const ABOUT = {
   priced: 'Tracked contracts that have a mark. A few new or far strikes can wait for their first mark, so Healthy is 98% or more; Watch from 80%; Degraded below; Down when none are priced.',
   tab: 'This browser’s own connection. Live streams every batch; Polling fetches over HTTP every 5 s, so prices can lag; Offline gets nothing.',
   publisher: 'The server sends a batch of changes at most once per publish interval (about 100 ms), skipping ticks with nothing new. Down if no batch went out over the last ~10 s while new data kept arriving.',
-  redis: 'Redis relays each batch to the WebSocket servers and keeps a warm copy for restarts. A fallback is a batch whose Redis write failed and went straight to this server’s browsers instead, so you still got it. Only fallbacks while this page has been watching count: Watch for any, Degraded from 10% of batches.',
   writes: 'Snapshots written to TimescaleDB for the price and IV history charts, once a minute. Only errors while this page has been watching count: Degraded for any (each is a missing minute of history). Errors from before it opened are listed and raise no tier, unless they are 1% or more of all writes since start (Watch) before a second reading arrives.',
   handling: 'Time to process one stream message, 99th percentile, against the publish interval (about 100 ms): Healthy below 5% of it, Watch below 25%, Degraded from there; the thresholds shown on the check follow the interval the server reports.',
   freshness: 'Deribit’s timestamp to our store, 95th percentile (includes clock skew). Healthy below 1 s, Watch below 3 s, Degraded from 3 s.',
@@ -308,40 +298,6 @@ function serverChecks(m: Metrics, h: Sample[]): Check[] {
       } else if (m.uptime_seconds >= PUBLISHER_WINDOW_S * 3) {
         out.push({ ...base, tier: 'down', value: 'Nothing sent', note: 'No batch since start', problem: 'the publisher has not sent a batch since the server started' });
       } else out.push({ ...base, tier: 'unknown', value: 'Starting', note: 'Server just started' });
-    }
-  }
-
-  // Redis (supporting)
-  {
-    const base = { id: 'redis' as const, label: 'Redis', critical: false, rule: 'Watch on new fallbacks, Degraded ≥ 10%', about: ABOUT.redis };
-    if (!pub) out.push({ ...base, tier: 'unknown', value: '—', note: 'Not in the metrics' });
-    else if (!pub.redis_configured)
-      out.push({ ...base, tier: 'watch', value: 'Not configured', note: 'Updates delivered locally', problem: 'Redis is not configured, so updates reach only this server’s browsers' });
-    else {
-      const fb = delta(h, (x) => x.pipeline?.publisher.redis_fallbacks);
-      const bt = delta(h, (x) => x.pipeline?.publisher.batches);
-      const total = pub.redis_fallbacks ?? 0;
-      if (fb && bt) {
-        const share = bt.d ? fb.d / bt.d : fb.d ? 1 : 0;
-        const tier: Tier = !fb.d ? 'ok' : share >= REDIS_FALLBACK_SHARE.degraded ? 'degraded' : 'watch';
-        out.push({
-          ...base,
-          tier,
-          value: fb.d ? `${plural(fb.d, 'fallback')}` : 'No fallbacks',
-          note: `In ${fb.minutes} min watched; ${num0(total)} since start`,
-          problem: tier === 'ok' ? undefined : `Redis timed out on ${plural(fb.d, 'batch', 'batches')} in the last ${fb.minutes} min (delivered locally instead)`,
-        });
-      } else {
-        const share = pub.batches ? total / pub.batches : 0;
-        const tier: Tier = share >= REDIS_FALLBACK_SHARE.lifetimeWatch ? 'watch' : 'ok';
-        out.push({
-          ...base,
-          tier,
-          value: total ? `${plural(total, 'fallback')}` : 'No fallbacks',
-          note: 'Since start; recent after the next reading',
-          problem: tier === 'ok' ? undefined : `Redis has fallen back on ${num1(share * 100)}% of batches since start`,
-        });
-      }
     }
   }
 

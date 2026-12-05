@@ -79,31 +79,6 @@ func TestUniverseAndExpiryRemoval(t *testing.T) {
 	}
 }
 
-func TestSeedKeepsMetadataAndYieldsToLiveData(t *testing.T) {
-	s := newTestStore()
-	n := s.Seed([]types.OptionState{
-		{InstrumentName: callName, MarkPrice: 0.05, MarkIV: 60, UnderlyingPrice: 1800, Timestamp: t0},
-		{InstrumentName: "BTC-25DEC26-100000-C", MarkPrice: 0.1},
-		{InstrumentName: "BTC-1NOV26-100000-C", MarkPrice: 0.1}, // already expired
-	})
-	if n != 2 {
-		t.Fatalf("seeded %d, want 2 (expired instrument skipped)", n)
-	}
-	s.SetUniverse([]string{callName, putName})
-	if tracked, _, _ := s.Stats(); tracked != 2 {
-		t.Fatalf("SetUniverse should drop seeded instruments outside the universe; tracked=%d", tracked)
-	}
-	opts, _ := s.GetOptions(context.Background(), "ETH", "call")
-	if len(opts) != 1 || opts[0].Strike != 1750 || opts[0].ExpirationTime.IsZero() {
-		t.Fatalf("seeded option lost metadata: %+v", opts)
-	}
-	s.ApplyBookSummary(book())
-	opts, _ = s.GetOptions(context.Background(), "ETH", "call")
-	if opts[0].MarkPrice != 0.0527 {
-		t.Errorf("live data did not replace seed: %v", opts[0].MarkPrice)
-	}
-}
-
 func TestThetaCappedAtOptionValue(t *testing.T) {
 	s := newTestStore()
 	rows := book()
