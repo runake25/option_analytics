@@ -1,7 +1,4 @@
-/* Audit checks for the expiry-payoff analysis (max profit / loss, breakevens, probability of profit). Run:
- *   npx esbuild src/position/model.check.ts --bundle --platform=node --outfile=/tmp/modelcheck.js && node /tmp/modelcheck.js
- * Each test is named after its finding in .audit/findings-webmath.md and fails until the bug is fixed.
- */
+/* Expiry-payoff analysis (max profit / loss, breakevens, probability of profit) against closed forms. */
 import type { OptionData } from '../types';
 import { normCdf } from '../lib/black76';
 import { analyze, priceLegs, type Leg } from './model';
@@ -59,7 +56,7 @@ function book(legs: Array<[OptionData, 1 | -1, number]>) {
   return priceLegs(raw, byName, 'mark');
 }
 
-test('webmath-01: breakeven of a cheap out-of-the-money call is strike + premium + fee', () => {
+test('breakeven of a cheap out-of-the-money call is strike + premium + fee', () => {
   // Long 1 x 60,000 call bought at $50. P&L at expiry = max(S - 60,000, 0) - 50 - fee, so it is zero at S = 60,050 + fee.
   const legs = book([[opt(60_000, 'call', 50), 1, 1]]);
   const a = analyze(legs, SPOT, [], NOW);
@@ -69,7 +66,7 @@ test('webmath-01: breakeven of a cheap out-of-the-money call is strike + premium
   expect(Math.abs(got - want) < 1, `breakeven ${got.toFixed(2)} but the payoff crosses zero at ${want.toFixed(2)} (a long call cannot break even below its strike)`);
 });
 
-test('webmath-02: max profit of a short straddle is the credit net of fees, however the strike falls on the scan grid', () => {
+test('max profit of a short straddle is the credit net of fees, however the strike falls on the scan grid', () => {
   // Short 1 x 51,234 call and put for $2,000 + $2,200. Best case is S = 51,234 exactly: keep $4,200 less fees.
   const legs = book([
     [opt(51_234, 'call', 2000), -1, 1],
@@ -80,7 +77,7 @@ test('webmath-02: max profit of a short straddle is the credit net of fees, howe
   expect(Math.abs(a.maxProfit - want) < 1, `max profit ${a.maxProfit.toFixed(2)} but the payoff peaks at ${want.toFixed(2)} at the strike (the scan grid steps over the kink)`);
 });
 
-test('webmath-02: max profit of a call butterfly is the wing width less the debit and fees', () => {
+test('max profit of a call butterfly is the wing width less the debit and fees', () => {
   // +1 x 45,000 call @ 6,000, -2 x 50,123 call @ 2,500, +1 x 55,000 call @ 900. Debit 1,900. Peak at S = 50,123: 5,123 - 1,900 - fees.
   const legs = book([
     [opt(45_000, 'call', 6000), 1, 1],
@@ -93,7 +90,7 @@ test('webmath-02: max profit of a call butterfly is the wing width less the debi
   expect(Math.abs(a.maxProfit - want) < 1, `max profit ${a.maxProfit.toFixed(2)} but the payoff peaks at ${want.toFixed(2)} at the middle strike`);
 });
 
-test('webmath-03: probability of profit of a long ATM call matches the lognormal closed form', () => {
+test('probability of profit of a long ATM call matches the lognormal closed form', () => {
   const legs = book([[opt(50_000, 'call', 2800), 1, 1]]);
   const a = analyze(legs, SPOT, [], NOW)!;
   const be = 50_000 + 2800 + legs[0].fee;
