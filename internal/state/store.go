@@ -27,6 +27,25 @@ const maxIVPerTick = 2.0
 // Deribit's option tick size, in coin (BTC and ETH options both quote to 0.0001).
 const priceTick = 0.0001
 
+// Ticker is the payload of Deribit's ticker.{instrument}.100ms channel, reduced
+// to the fields the store keeps. Prices are in coin, mark_iv is in percent, and
+// an empty side of the book arrives as price 0 and amount 0.
+type Ticker struct {
+	InstrumentName  string  `json:"instrument_name"`
+	Timestamp       int64   `json:"timestamp"` // exchange time, unix ms
+	MarkPrice       float64 `json:"mark_price"`
+	MarkIV          float64 `json:"mark_iv"`
+	BestBidPrice    float64 `json:"best_bid_price"`
+	BestBidAmount   float64 `json:"best_bid_amount"`
+	BestAskPrice    float64 `json:"best_ask_price"`
+	BestAskAmount   float64 `json:"best_ask_amount"`
+	UnderlyingPrice float64 `json:"underlying_price"` // forward the option is priced off
+	OpenInterest    float64 `json:"open_interest"`
+	Stats           struct {
+		VolumeUSD float64 `json:"volume_usd"`
+	} `json:"stats"`
+}
+
 type entry struct {
 	opt types.OptionState
 }
@@ -167,6 +186,40 @@ func (s *Store) quoteIVLocked(e *entry, forward float64) {
 	}
 	o.BidIV = compute.ImpliedVol(o.BidPrice*forward, forward, o.Strike, T, isCall) * 100
 	o.AskIV = compute.ImpliedVol(o.AskPrice*forward, forward, o.Strike, T, isCall) * 100
+}
+
+// ApplyTicker applies one option's streaming ticker: mark, IV, quotes and sizes,
+// the forward, open interest and volume. Greeks and bid/ask IV are re-derived
+// from that same forward, so every field of the option is from one instant.
+func (s *Store) ApplyTicker(t *Ticker) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.entries[t.InstrumentName]
+	if !ok || t.MarkPrice <= 0 {
+		return
+	}
+	o := &e.opt
+	o.MarkPrice, o.MarkIV = t.MarkPrice, t.MarkIV
+	o.BidPrice, o.BidSize = t.BestBidPrice, sideSize(t.BestBidPrice, t.BestBidAmount)
+	o.AskPrice, o.AskSize = t.BestAskPrice, sideSize(t.BestAskPrice, t.BestAskAmount)
+	o.OpenInterest, o.VolumeUSD = t.OpenInterest, t.Stats.VolumeUSD
+	if t.UnderlyingPrice > 0 {
+		o.UnderlyingPrice = t.UnderlyingPrice
+	}
+	if t.Timestamp > 0 {
+		o.Timestamp = time.UnixMilli(t.Timestamp).UTC()
+		s.touchLocked(t.Timestamp)
+	}
+	s.recomputeLocked(e)
+	s.quoteIVLocked(e, o.UnderlyingPrice)
+}
+
+// sideSize is the resting size of one side, 0 when that side is empty.
+func sideSize(price, amount float64) float64 {
+	if price <= 0 {
+		return 0
+	}
+	return amount
 }
 
 // PruneExpired drops instruments that have reached expiry.

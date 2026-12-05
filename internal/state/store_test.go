@@ -2,10 +2,13 @@ package state
 
 import (
 	"context"
+	"encoding/json"
 	"math"
+	"os"
 	"testing"
 	"time"
 
+	"crypto-options-analytics/internal/compute"
 	"crypto-options-analytics/internal/deribit"
 	"crypto-options-analytics/internal/types"
 )
@@ -141,5 +144,130 @@ func TestQuoteIVHiddenWhenVegaVanishes(t *testing.T) {
 	opts, _ := s.GetOptions(context.Background(), "", "")
 	if opts[0].BidIV != 0 || opts[0].AskIV != 0 {
 		t.Errorf("deep ITM, 3h to expiry: bid/ask IV should be hidden, got %.1f/%.1f", opts[0].BidIV, opts[0].AskIV)
+	}
+}
+
+// loadTicker reads a ticker payload captured from Deribit's ticker.{inst}.100ms channel.
+func loadTicker(t *testing.T, file string) *Ticker {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/" + file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tk Ticker
+	if err := json.Unmarshal(raw, &tk); err != nil {
+		t.Fatal(err)
+	}
+	return &tk
+}
+
+func tickerStore(t *testing.T, tk *Ticker) *Store {
+	t.Helper()
+	s := New()
+	s.now = func() time.Time { return time.UnixMilli(tk.Timestamp) }
+	s.SetUniverse([]string{tk.InstrumentName})
+	return s
+}
+
+func TestApplyTickerPublishesQuotesSizesAndForwardConsistentIV(t *testing.T) {
+	tk := loadTicker(t, "ticker_eth_two_sided.json")
+	s := tickerStore(t, tk)
+	s.ApplyTicker(tk)
+
+	c := s.Drain()
+	if len(c.Options) != 1 {
+		t.Fatalf("drain returned %d options, want 1", len(c.Options))
+	}
+	o := c.Options[0]
+	if o.BidPrice != tk.BestBidPrice || o.AskPrice != tk.BestAskPrice || o.BidSize != tk.BestBidAmount || o.AskSize != tk.BestAskAmount {
+		t.Errorf("quotes %v/%v sizes %v/%v, want ticker %v/%v %v/%v",
+			o.BidPrice, o.AskPrice, o.BidSize, o.AskSize, tk.BestBidPrice, tk.BestAskPrice, tk.BestBidAmount, tk.BestAskAmount)
+	}
+	if o.UnderlyingPrice != tk.UnderlyingPrice || o.MarkPrice != tk.MarkPrice || o.MarkIV != tk.MarkIV {
+		t.Errorf("mark/IV/forward not applied: %+v", o)
+	}
+	if o.OpenInterest != tk.OpenInterest || o.VolumeUSD != tk.Stats.VolumeUSD || o.VolumeUSD == 0 {
+		t.Errorf("OI/volume not applied: oi %v vol %v", o.OpenInterest, o.VolumeUSD)
+	}
+	if !o.Timestamp.Equal(time.UnixMilli(tk.Timestamp)) {
+		t.Errorf("timestamp %v, want exchange time %v", o.Timestamp, time.UnixMilli(tk.Timestamp))
+	}
+	if !(o.BidIV > 0 && o.BidIV < o.MarkIV && o.MarkIV < o.AskIV) {
+		t.Fatalf("want 0 < bid IV < mark IV < ask IV, got %.2f < %.2f < %.2f", o.BidIV, o.MarkIV, o.AskIV)
+	}
+	// Re-pricing the solved IVs on the ticker's own forward must return the quotes.
+	T := o.DaysToExpiry / 365
+	for _, q := range []struct {
+		name      string
+		iv, price float64
+	}{{"bid", o.BidIV, o.BidPrice}, {"ask", o.AskIV, o.AskPrice}} {
+		if got := compute.Black76(tk.UnderlyingPrice, o.Strike, T, q.iv/100, false) / tk.UnderlyingPrice; math.Abs(got-q.price) > 1e-6 {
+			t.Errorf("%s IV %.3f reprices to %.6f, quote is %.6f", q.name, q.iv, got, q.price)
+		}
+	}
+	if c2 := s.Drain(); !c2.Empty() {
+		t.Errorf("second drain should be empty: %+v", c2)
+	}
+}
+
+func TestApplyTickerEmptyBidSideHasZeroSizeAndNoIV(t *testing.T) {
+	tk := loadTicker(t, "ticker_eth_no_bid.json")
+	if tk.BestBidPrice != 0 || tk.BestAskPrice == 0 {
+		t.Fatalf("fixture should have an empty bid and a live ask: %+v", tk)
+	}
+	s := tickerStore(t, tk)
+	s.ApplyTicker(tk)
+
+	o := s.Drain().Options[0]
+	if o.BidPrice != 0 || o.BidSize != 0 || o.BidIV != 0 {
+		t.Errorf("empty bid side: price %v size %v iv %v, want all 0", o.BidPrice, o.BidSize, o.BidIV)
+	}
+	if o.AskPrice != tk.BestAskPrice || o.AskSize != tk.BestAskAmount || o.AskSize == 0 {
+		t.Errorf("ask side %v x %v, want %v x %v", o.AskPrice, o.AskSize, tk.BestAskPrice, tk.BestAskAmount)
+	}
+}
+
+func TestApplyTickerReplacesQuotesAndRepricesOnNewForward(t *testing.T) {
+	tk := loadTicker(t, "ticker_btc_call.json")
+	s := tickerStore(t, tk)
+	s.ApplyTicker(tk)
+	s.Drain()
+
+	next := *tk
+	next.Timestamp += 100
+	next.UnderlyingPrice = tk.UnderlyingPrice * 1.01
+	next.BestBidPrice, next.BestBidAmount = 0.0006, 3
+	next.BestAskPrice, next.BestAskAmount = 0.0017, 0
+	s.ApplyTicker(&next)
+
+	c := s.Drain()
+	if len(c.Options) != 1 {
+		t.Fatalf("drain returned %d options, want 1", len(c.Options))
+	}
+	o := c.Options[0]
+	if o.BidPrice != 0.0006 || o.BidSize != 3 || o.AskPrice != 0.0017 || o.AskSize != 0 {
+		t.Errorf("quotes were not replaced: %+v", o)
+	}
+	if o.UnderlyingPrice != next.UnderlyingPrice || math.Abs(o.MarkPriceUSD-next.MarkPrice*next.UnderlyingPrice) > 1e-9 {
+		t.Errorf("forward %v / mark USD %v not taken from the new ticker", o.UnderlyingPrice, o.MarkPriceUSD)
+	}
+}
+
+func TestApplyTickerIgnoresUntrackedAndUnpriced(t *testing.T) {
+	tk := loadTicker(t, "ticker_btc_call.json")
+	s := tickerStore(t, tk)
+
+	other := *tk
+	other.InstrumentName = "BTC-25DEC26-90000-C"
+	s.ApplyTicker(&other)
+	unpriced := *tk
+	unpriced.MarkPrice = 0
+	s.ApplyTicker(&unpriced)
+
+	if c := s.Drain(); !c.Empty() {
+		t.Fatalf("untracked or unpriced tickers produced changes: %+v", c)
+	}
+	if _, priced, last := s.Stats(); priced != 0 || !last.IsZero() {
+		t.Errorf("priced %d, lastData %v: ignored tickers must not count as data", priced, last)
 	}
 }
