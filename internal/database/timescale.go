@@ -34,30 +34,27 @@ func NewTimescaleDB() (*TimescaleDB, error) {
 	}
 
 	// Configure connection pool
-	config.MaxConns = 25                                // Maximum connections
-	config.MinConns = 5                                 // Minimum idle connections
-	config.MaxConnLifetime = time.Hour                  // Recycle connections after 1 hour
-	config.MaxConnIdleTime = 30 * time.Minute           // Close idle connections after 30 min
-	config.HealthCheckPeriod = time.Minute              // Health check every minute
-	config.ConnConfig.ConnectTimeout = 30 * time.Second // Connection timeout
+	config.MaxConns = 25                               // Maximum connections
+	config.MinConns = 5                                // Minimum idle connections
+	config.MaxConnLifetime = time.Hour                 // Recycle connections after 1 hour
+	config.MaxConnIdleTime = 30 * time.Minute          // Close idle connections after 30 min
+	config.HealthCheckPeriod = time.Minute             // Health check every minute
+	config.ConnConfig.ConnectTimeout = 5 * time.Second // Connection timeout
 
-	// Create connection pool
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	pool, err := pgxpool.NewWithConfig(ctx, config)
+	// The pool connects lazily and reconnects by itself, so a database that is
+	// down now (still booting, restarting) costs history only while it is down.
+	// Startup never waits on it and nothing needs restarting when it returns.
+	pool, err := pgxpool.NewWithConfig(context.Background(), config)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create connection pool: %w", err)
+		return nil, fmt.Errorf("%w: %v", ErrNotConfigured, err)
 	}
-
-	// Test connection
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
 	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("failed to ping database: %w", err)
+		log.Printf("[TimescaleDB] not reachable yet, history resumes when it is: %v", err)
+	} else {
+		log.Printf("[TimescaleDB] Connected (max_conns=%d, min_conns=%d)", config.MaxConns, config.MinConns)
 	}
-
-	log.Printf("[TimescaleDB] Connected successfully (max_conns=%d, min_conns=%d)\n",
-		config.MaxConns, config.MinConns)
 
 	db := &TimescaleDB{Pool: pool}
 
@@ -65,44 +62,6 @@ func NewTimescaleDB() (*TimescaleDB, error) {
 	db.LogPoolStats()
 
 	return db, nil
-}
-
-// ConnectWithRetry connects like NewTimescaleDB but keeps trying with exponential backoff (1 s, doubling,
-// capped at 10 s) for up to maxWait. The container healthcheck can pass while Postgres is still running its
-// first-boot init scripts on a unix socket with TCP closed, so one failed attempt at backend start does not
-// mean the database is absent. A missing or malformed URL is returned at once.
-func ConnectWithRetry(ctx context.Context, maxWait time.Duration) (*TimescaleDB, error) {
-	return retryConnect(ctx, maxWait, time.Second, NewTimescaleDB)
-}
-
-func retryConnect(ctx context.Context, maxWait, firstDelay time.Duration, connect func() (*TimescaleDB, error)) (*TimescaleDB, error) {
-	deadline := time.Now().Add(maxWait)
-	delay := firstDelay
-	for {
-		db, err := connect()
-		if err == nil {
-			return db, nil
-		}
-		if errors.Is(err, ErrNotConfigured) {
-			return nil, err
-		}
-		wait := delay
-		if remaining := time.Until(deadline); remaining < wait {
-			wait = remaining
-		}
-		if wait <= 0 {
-			return nil, err
-		}
-		log.Printf("[TimescaleDB] connect failed, retrying in %v: %v", wait, err)
-		select {
-		case <-ctx.Done():
-			return nil, fmt.Errorf("%w (last error: %v)", ctx.Err(), err)
-		case <-time.After(wait):
-		}
-		if delay *= 2; delay > 10*time.Second {
-			delay = 10 * time.Second
-		}
-	}
 }
 
 // Close closes the connection pool
