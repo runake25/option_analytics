@@ -116,7 +116,7 @@ for (const { tool, args } of CASES) {
   const tokens = Math.round(JSON.stringify(sc).length / 4);
   const budget = args.detail === 'full' ? 8000 : 2000;
   ok(tokens < budget, `${label}: ${tokens} tokens, under ${budget}`);
-  ok(('links' in sc) === (tool === 'price_strategy'), `${label}: a Builder link exactly when a book was priced`);
+  ok(('links' in sc) === (tool === 'price_strategy' || tool === 'view_position'), `${label}: a Builder link exactly when a book was priced`);
   console.log(`      summary: ${String(sc.summary)}`);
   if (Array.isArray(sc.warnings) && sc.warnings.length) console.log(`      warnings: ${sc.warnings.join(', ')}`);
 }
